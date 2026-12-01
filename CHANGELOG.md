@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.13.1 (2026-12-01)
+
+### Bug Fixes
+
+- Build the opendataloader-pdf jar from upstream's merge of #669 (DIC-2408)
+  ([#54](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/54),
+  [`aae5163`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/aae5163cfc900758ffb9e9127ae7f8ac8d4f1192))
+
+
 ## v5.13.0 (2026-11-25)
 
 ### Chores
