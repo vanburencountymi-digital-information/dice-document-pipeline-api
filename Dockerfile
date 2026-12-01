@@ -2,8 +2,8 @@
 # Scope (see ADR 0007 for the Java version call, and implementation_plan.md's
 # Decisions for why Docker is staged this way): the Django app, veraPDF for the
 # precheck/postcheck stages, and Java + the `opendataloader-pdf` pip package
-# (in requirements.txt) for the ocr stage — patched to our own fork (ADR 0010)
-# to fix a confirmed upstream bug in hybrid mode's tagged-pdf output.
+# (in requirements.txt) for the ocr stage — with its jar built from upstream source
+# (ADR 0010) until a release includes our hybrid-mode tagged-pdf fix.
 #
 # Deliberately NOT here: the OpenDataLoader hybrid AI backend
 # (`opendataloader-pdf-hybrid`, ADR 0004's "--hybrid docling-fast") or Docling's
@@ -39,21 +39,19 @@ RUN "$JAVA_HOME/bin/jlink" \
         --strip-debug --no-man-pages --no-header-files --compress=2 \
         --output /javaruntime
 
-# ---- Stage 3: build our patched opendataloader-pdf jar (ADR 0010) ----------
+# ---- Stage 3: build the opendataloader-pdf jar from source (ADR 0010) ------
 # TODO(ADR 0010): temporary — remove this stage and go back to a plain
-# `pip install opendataloader-pdf==<version>` once our fix is merged upstream
-# and released. See docs/adrs/0010-fix-opendataloader-hybrid-tagging-upstream.md.
+# `pip install opendataloader-pdf==<version>` once a release includes our fix
+# (merged upstream, not yet released). See docs/adrs/0010-fix-opendataloader-hybrid-tagging-upstream.md.
 FROM eclipse-temurin:21-jdk-alpine AS opendataloader-pdf-builder
 WORKDIR /build
 RUN apk add --no-cache git maven
-RUN git clone --branch fix/hybrid-tagged-pdf-text-drop \
-        https://github.com/ViolanteCodes/opendataloader-pdf.git . \
-    && git checkout 2ce17feada7b466e19d639c1fca6dc069bcadc78
-# Pinned to 2ce17fea (branch fix/hybrid-tagged-pdf-text-drop, upstream PR #669 as of
-# 2026-11-24): carries OCR-recovered text into hybrid-mode tagged-pdf output, adds it only
-# where the page draws no text, and includes the ensureOcrFallbackFont font-cache NPE fix
-# (the old pin 1ad2814 on fix/ocr-fallback-font-cache-npe). Pinned to a commit, not the
-# branch HEAD, so a push can't silently change what this build pulls in.
+RUN git clone https://github.com/opendataloader-project/opendataloader-pdf.git . \
+    && git checkout c61c875822c1993a1506553b7c1f9c8c0a292d04
+# Pinned to c61c875, the upstream merge commit of PR #669 (2026-11-30): carries
+# OCR-recovered text into hybrid-mode tagged-pdf output, adding it only where the page
+# draws no text. Pinned to a commit, not `main`, so a push can't silently change what
+# this build pulls in.
 # The Maven aggregator POM lives at java/pom.xml, not the repo root — module names in
 # -pl are relative to it (plain opendataloader-pdf-core/-cli, no java/ prefix).
 WORKDIR /build/java
@@ -99,13 +97,13 @@ RUN apk add --no-cache font-carlito
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-# Overwrite opendataloader_pdf's bundled CLI jar with our patched build (ADR 0010) — the
+# Overwrite opendataloader_pdf's bundled CLI jar with our from-source build (ADR 0010) — the
 # package always installs to this exact site-packages path regardless of pip's resolution,
 # and our from-source build always produces this filename (the filename follows the
-# pom.xml version of the pinned commit, so update it when the pin moves). Remove this override once our fix is merged upstream and
-# released, and go back to a plain `pip install opendataloader-pdf==<version>`.
+# pom.xml version of the pinned commit, so update it when the pin moves). Remove this override once a release includes our fix,
+# and go back to a plain `pip install opendataloader-pdf==<version>`.
 COPY --from=opendataloader-pdf-builder \
-     /build/java/opendataloader-pdf-cli/target/opendataloader-pdf-cli-2.5.21-SNAPSHOT.jar \
+     /build/java/opendataloader-pdf-cli/target/opendataloader-pdf-cli-2.5.25-SNAPSHOT.jar \
      /usr/local/lib/python3.12/site-packages/opendataloader_pdf/jar/opendataloader-pdf-cli.jar
 
 # Created before the COPY block below (not after) so --chown can reference it: the app

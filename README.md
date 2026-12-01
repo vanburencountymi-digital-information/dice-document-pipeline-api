@@ -204,7 +204,11 @@ However, upgrading a major dependency might mean that jobs that previously ended
 
 ### Upgrading the Document Pipeline
 
-This repo is pinned to our own forks of OpenDataLoader and Docling, because they carry bug fixes the originals don't have yet. We check now and then whether the originals have caught up; once they have, we will pin back to them.
+We run versions of OpenDataLoader and Docling that carry bug fixes their official releases don't have yet:
+- **OpenDataLoader:** built from a fixed point in the original project's code (see `Dockerfile`).
+- **Docling:** our own fork, which is our copy of the code with extra fixes (see `requirements-opendataloader-hybrid.txt`).
+
+We check now and then for new releases; once one has the fixes, we will switch to it.
 
 Use this section before accepting a new version of anything that reads or tags PDFs: Docling, OpenDataLoader (the jar or the pip package), torch, or a fork pin in `Dockerfile.opendataloader-hybrid` or `requirements-opendataloader-hybrid.txt`. A passing veraPDF score alone is not enough. A new version can pass veraPDF and still lose headings, split lists or repeat text.
 
