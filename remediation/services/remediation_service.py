@@ -118,6 +118,21 @@ class RemediationService:
                 service_account, content_hash, original_path, original_filename
             )
 
+    def find_finished_attempt(
+        self, service_account: ServiceAccount, uploaded_file: UploadedFile
+    ) -> Remediation | None:
+        """Looks for a finished result for this exact file, without making or storing anything.
+
+        Takes: the account and the uploaded PDF. Returns: the finished attempt a normal submit
+        would hand back as is, or None.
+        """
+        reusable = self._reusable_attempt(
+            service_account, self._hash_file(uploaded_file), force=False
+        )
+        if reusable is None or reusable.status not in Remediation.FINISHED_STATUSES:
+            return None
+        return reusable
+
     def _reusable_attempt(
         self, service_account: ServiceAccount, content_hash: str, *, force: bool
     ) -> Remediation | None:

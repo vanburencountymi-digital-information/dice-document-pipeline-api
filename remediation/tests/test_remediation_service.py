@@ -610,3 +610,56 @@ class RemediationStatusSetsTests(TestCase):
 
         self.assertFalse(finished & unfinished)
         self.assertEqual(finished | unfinished, set(Remediation.JobStatus))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class RemediationServiceFindFinishedAttemptTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.service_account = ServiceAccountFactory()
+
+    @parameterized.expand(
+        [
+            (Remediation.JobStatus.COMPLIANT, True),
+            (Remediation.JobStatus.SKIPPED, True),
+            (Remediation.JobStatus.NONCOMPLIANT, True),
+            (Remediation.JobStatus.ERROR, True),
+            (Remediation.JobStatus.QUEUED, False),
+            (Remediation.JobStatus.RUNNING, False),
+        ]
+    )
+    def test_returns_only_finished_attempts(self, status, found) -> None:
+        upload = PdfUploadFactory()
+        remediation = RemediationFactory(
+            service_account=self.service_account,
+            content_hash=hashlib.sha256(upload.read()).hexdigest(),
+            status=status,
+        )
+        upload.seek(0)
+
+        result = RemediationService().find_finished_attempt(self.service_account, upload)
+
+        self.assertEqual(result, remediation if found else None)
+
+    def test_returns_none_for_an_unknown_file_and_makes_nothing(self) -> None:
+        result = RemediationService().find_finished_attempt(
+            self.service_account, PdfUploadFactory()
+        )
+
+        self.assertIsNone(result)
+        self.assertFalse(Remediation.objects.exists())
+
+    def test_returns_none_when_the_failed_attempt_is_due_a_retry(self) -> None:
+        PipelineConfigFactory(retry_floor_version="2.0.0")
+        upload = PdfUploadFactory()
+        RemediationFactory(
+            service_account=self.service_account,
+            content_hash=hashlib.sha256(upload.read()).hexdigest(),
+            status=Remediation.JobStatus.ERROR,
+            pipeline_version="1.0.0",
+        )
+        upload.seek(0)
+
+        result = RemediationService().find_finished_attempt(self.service_account, upload)
+
+        self.assertIsNone(result)

@@ -7,13 +7,25 @@ from remediation.webhook_client import UnsafeWebhookURLError, check_webhook_url
 
 
 class RemediationUploadSerializer(serializers.Serializer):
-    """Checks for pdf file and if should force re-running job"""
+    """Checks the submitted PDF and its options: `force` (always run again), `callback_url`,
+    and `dedupe_only` (only return a finished result). `force` and `dedupe_only` can't both be set.
+    """
 
     file = serializers.FileField()
     force = serializers.BooleanField(required=False, default=False)
     # Optional — `document-status`/`download_url` still
     # work regardless, for callers that prefer to poll.
     callback_url = serializers.URLField(required=False, allow_blank=True, default="")
+    dedupe_only = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs: dict) -> dict:
+        """Takes: the cleaned fields. Returns: them unchanged.
+
+        Raises: ValidationError if `force` and `dedupe_only` are both true.
+        """
+        if attrs["force"] and attrs["dedupe_only"]:
+            raise serializers.ValidationError("force and dedupe_only can't both be true.")
+        return attrs
 
     def validate_callback_url(self, value: str) -> str:
         if value:
