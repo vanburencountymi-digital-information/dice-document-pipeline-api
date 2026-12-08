@@ -40,7 +40,7 @@ class SchemaContentTests(SimpleTestCase):
         post = self.schema["paths"]["/api/submit-document/"]["post"]
 
         self.assertIn("multipart/form-data", post["requestBody"]["content"])
-        self.assertEqual(set(post["responses"]), {"200", "201", "403", "429"})
+        self.assertEqual(set(post["responses"]), {"200", "201", "403", "404", "429"})
 
     def test_every_endpoint_documents_403_and_429(self) -> None:
         for path, operations in self.schema["paths"].items():

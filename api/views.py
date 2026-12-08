@@ -3,9 +3,9 @@ from typing import Any
 from django.core.files.storage import default_storage
 from django.http import FileResponse, Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
-from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import status
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
@@ -14,7 +14,12 @@ from rest_framework.views import APIView
 
 from accounts.models import IncompleteLimitsError, ServiceAccount
 from api.renderers import PDFRenderer
-from api.serializers import ForbiddenSerializer, IPThrottledSerializer, SubmissionLimitSerializer
+from api.serializers import (
+    ForbiddenSerializer,
+    IPThrottledSerializer,
+    NotFoundSerializer,
+    SubmissionLimitSerializer,
+)
 from api.submission_limits import SubmissionLimitLike, limit_for
 from remediation.models import Remediation
 from remediation.serializers.remediation_serializers import (
@@ -112,8 +117,11 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
     notification is enqueued immediately rather than waiting for a pipeline run that isn't
     going to happen.
 
+    With `dedupe_only=true` no job is ever made: only a finished result is returned.
+
     Takes:
-        a PDF document, and optionally `force` (bool, default false) and `callback_url`.
+        a PDF document, and optionally `force` (bool, default false), `callback_url` and
+        `dedupe_only` (bool, default false).
 
     Returns:
         Response with the serialized remediation job (id, document_id, original_filename,
@@ -128,6 +136,7 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
             200: RemediationSerializer,
             201: RemediationSerializer,
             403: ForbiddenSerializer,
+            404: NotFoundSerializer,
             429: SubmissionLimitSerializer,
         },
         description=(
@@ -135,28 +144,39 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
             "and the existing job is returned (unless `force` is true). Only new jobs count "
             "toward your submission limit. 429 means you are over it: wait `Retry-After` "
             "seconds and send again; nothing was created. A 429 with only a `detail` message "
-            "instead means too many requests from your IP address, or too many wrong tokens."
+            "instead means too many requests from your IP address, or too many wrong tokens. "
+            "With `dedupe_only` true, no new remediation job is ever queued: you get 200 for a finished "
+            "result, or 404 if there is none."
         ),
     )
     def post(self, request: Request) -> Response:
         """Takes: the multipart upload. Returns: 201 with the new job, or 200 with the existing one.
 
+        Raises: 404 if `dedupe_only` is set and there is no finished result.
         Raises: 429 if the account is over its submission limit (nothing is made then).
         """
         upload = RemediationUploadSerializer(data=request.data)
         upload.is_valid(raise_exception=True)
 
         service = RemediationService()
-        # The service runs the limit check only once it knows a new job is needed, and the
-        # check locks the account's row, so two requests at the same moment can't both squeeze
-        # under the limit. A rejected request creates nothing, and a deduped resubmit makes no
-        # job, so it is never turned away or counted.
-        remediation, created = service.get_or_create_from_upload(
-            self.service_account,
-            upload.validated_data["file"],
-            force=upload.validated_data["force"],
-            before_create=self.submission_limit.check,
-        )
+        if upload.validated_data["dedupe_only"]:
+            existing = service.find_finished_attempt(
+                self.service_account, upload.validated_data["file"]
+            )
+            if existing is None:
+                raise NotFound("No finished result for this file.")
+            remediation, created = existing, False
+        else:
+            # The service runs the limit check only once it knows a new job is needed, and the
+            # check locks the account's row, so two requests at the same moment can't both squeeze
+            # under the limit. A rejected request creates nothing, and a deduped resubmit makes no
+            # job, so it is never turned away or counted.
+            remediation, created = service.get_or_create_from_upload(
+                self.service_account,
+                upload.validated_data["file"],
+                force=upload.validated_data["force"],
+                before_create=self.submission_limit.check,
+            )
 
         callback_url = upload.validated_data["callback_url"]
         if callback_url:
@@ -232,7 +252,7 @@ class DocumentDownloadView(EnforceAccountLimitsMixin):
         parameters=[CONTENT_HASH_PARAM],
         responses={
             (200, "application/pdf"): OpenApiTypes.BINARY,
-            404: inline_serializer("NotFound", {"detail": serializers.CharField()}),
+            404: NotFoundSerializer,
             403: ForbiddenSerializer,
             429: IPThrottledSerializer,
         },

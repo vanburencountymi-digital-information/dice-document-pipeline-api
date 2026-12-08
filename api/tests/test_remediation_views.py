@@ -297,6 +297,60 @@ class CreateRemediationViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["id"], str(remediation.id))
 
+    @patch(
+        "remediation.serializers.remediation_serializers.check_webhook_url",
+        autospec=True,
+        spec_set=True,
+    )
+    @patch("api.views.send_webhook_notification", autospec=True, spec_set=True)
+    @patch("api.views.process_remediation", autospec=True, spec_set=True)
+    @patch("api.views.RemediationService", autospec=True, spec_set=True)
+    def test_dedupe_only_hit_returns_200_and_sends_the_callback(
+        self, mock_service_cls, mock_process, mock_webhook, _mock_check_url
+    ) -> None:
+        remediation = RemediationFactory(
+            service_account=self.service_account, status=Remediation.JobStatus.COMPLIANT
+        )
+        callback = RemediationCallbackFactory(remediation=remediation)
+        service = mock_service_cls.return_value
+        service.find_finished_attempt.return_value = remediation
+        service.register_callback.return_value = (callback, True)
+        service.claim_enqueue.return_value = False
+
+        response = self._post(
+            {
+                "file": PdfUploadFactory(),
+                "dedupe_only": "true",
+                "callback_url": "https://example.com/hook",
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+        mock_webhook.enqueue.assert_called_once_with(str(callback.id))
+        mock_process.enqueue.assert_not_called()
+        service.get_or_create_from_upload.assert_not_called()
+
+    @patch("api.views.process_remediation", autospec=True, spec_set=True)
+    @patch("api.views.RemediationService", autospec=True, spec_set=True)
+    def test_dedupe_only_miss_returns_404_and_makes_nothing(
+        self, mock_service_cls, mock_process
+    ) -> None:
+        service = mock_service_cls.return_value
+        service.find_finished_attempt.return_value = None
+
+        response = self._post({"file": PdfUploadFactory(), "dedupe_only": "true"})
+
+        self.assertEqual(response.status_code, 404)
+        service.get_or_create_from_upload.assert_not_called()
+        mock_process.enqueue.assert_not_called()
+
+    @patch("api.views.RemediationService", autospec=True, spec_set=True)
+    def test_dedupe_only_with_force_returns_400(self, mock_service_cls) -> None:
+        response = self._post({"file": PdfUploadFactory(), "dedupe_only": "true", "force": "true"})
+
+        self.assertEqual(response.status_code, 400)
+        mock_service_cls.assert_not_called()
+
 
 class DocumentStatusViewTests(TestCase):
     @classmethod

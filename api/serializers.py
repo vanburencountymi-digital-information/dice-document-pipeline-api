@@ -10,6 +10,12 @@ class ForbiddenSerializer(serializers.Serializer):
     detail = serializers.CharField()
 
 
+class NotFoundSerializer(serializers.Serializer):
+    """Body of a 404: there is nothing to return for this document."""
+
+    detail = serializers.CharField()
+
+
 class IPThrottledSerializer(serializers.Serializer):
     """Body of the 429 for too many requests from one IP address, or too many wrong tokens.
     `Retry-After` says how many seconds to wait."""
