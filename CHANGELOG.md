@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v5.14.0 (2026-12-08)
+
+### Documentation
+
+- Say dedupe_only never queues a remediation job (DIC-3164)
+  ([#55](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/55),
+  [`e7ad8c2`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/e7ad8c24bc0c765a1e3af976a7426fab2d35c1b1))
+
+### Features
+
+- Add dedupe_only submit flag that never creates a job (DIC-3164)
+  ([#55](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/55),
+  [`e7ad8c2`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/e7ad8c24bc0c765a1e3af976a7426fab2d35c1b1))
+
+
 ## v5.13.1 (2026-12-01)
 
 ### Bug Fixes
