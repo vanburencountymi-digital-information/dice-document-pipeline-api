@@ -145,7 +145,7 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
             "toward your submission limit. 429 means you are over it: wait `Retry-After` "
             "seconds and send again; nothing was created. A 429 with only a `detail` message "
             "instead means too many requests from your IP address, or too many wrong tokens. "
-            "With `dedupe_only` true, nothing new is ever queued: you get 200 for a finished "
+            "With `dedupe_only` true, no new remediation job is ever queued: you get 200 for a finished "
             "result, or 404 if there is none."
         ),
     )
