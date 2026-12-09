@@ -154,7 +154,7 @@ A document that has been processed by the pipeline is hashed, so that future att
 
 If you would like to force re-running the pipeline, such as during testing, click the radio button for `form-data` and next to the `file` key, add a second key, `force`, type Text, value `true`.
 
-To get a finished result without ever starting a new job, add `dedupe_only`, type Text, value `true`. You get `200` if the **latest** run of this file is finished and would be reused. Otherwise you get `404`: the file is new to this account, the latest run is still queued or running, or it failed and is due for a retry (see [Setting a Retry Floor](#setting-a-retry-floor)). It can't be combined with `force`.
+To get a finished result without ever starting a new job, add `dedupe_only`, type Text, value `true`. You get `200` if the **latest** run of this file is finished and would be reused. Otherwise you get `404` with `"code": "no_finished_result"` in the body: the file is new to this account, the latest run is still queued or running, or it failed and is due for a retry (see [Setting a Retry Floor](#setting-a-retry-floor)). Match on `code`, not on the wording of `detail`. It can't be combined with `force`.
 
 #### Check a submitted document's status
 
