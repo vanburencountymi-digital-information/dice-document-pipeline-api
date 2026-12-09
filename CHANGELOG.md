@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.14.1 (2026-12-09)
+
+### Bug Fixes
+
+- Give the dedupe_only 404 a stable code (DIC-3164, DIC-2312)
+  ([#56](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/56),
+  [`9f9dcab`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/9f9dcabfb8953718bf5e8266d4f562d90c57bb49))
+
+
 ## v5.14.0 (2026-12-08)
 
 ### Documentation
