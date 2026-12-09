@@ -17,6 +17,7 @@ from api.renderers import PDFRenderer
 from api.serializers import (
     ForbiddenSerializer,
     IPThrottledSerializer,
+    NoFinishedResultSerializer,
     NotFoundSerializer,
     SubmissionLimitSerializer,
 )
@@ -136,7 +137,7 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
             200: RemediationSerializer,
             201: RemediationSerializer,
             403: ForbiddenSerializer,
-            404: NotFoundSerializer,
+            404: NoFinishedResultSerializer,
             429: SubmissionLimitSerializer,
         },
         description=(
@@ -146,13 +147,15 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
             "seconds and send again; nothing was created. A 429 with only a `detail` message "
             "instead means too many requests from your IP address, or too many wrong tokens. "
             "With `dedupe_only` true, no new remediation job is ever queued: you get 200 for a finished "
-            "result, or 404 if there is none."
+            "result, or 404 if there is none. That 404's body has `code` `no_finished_result`, so a "
+            "client can tell it from any other 404 without reading `detail`."
         ),
     )
     def post(self, request: Request) -> Response:
         """Takes: the multipart upload. Returns: 201 with the new job, or 200 with the existing one.
 
-        Raises: 404 if `dedupe_only` is set and there is no finished result.
+        Raises: 404 (code `no_finished_result`) if `dedupe_only` is set and there is no finished
+        result.
         Raises: 429 if the account is over its submission limit (nothing is made then).
         """
         upload = RemediationUploadSerializer(data=request.data)
@@ -164,7 +167,7 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
                 self.service_account, upload.validated_data["file"]
             )
             if existing is None:
-                raise NotFound("No finished result for this file.")
+                raise NotFound(NoFinishedResultSerializer.body())
             remediation, created = existing, False
         else:
             # The service runs the limit check only once it knows a new job is needed, and the

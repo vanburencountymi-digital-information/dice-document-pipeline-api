@@ -13,6 +13,7 @@ from rest_framework.test import APIRequestFactory
 
 from accounts.models import IncompleteLimitsError, ServiceAccount
 from accounts.tests.factories import ServiceAccountFactory
+from api.serializers import NO_FINISHED_RESULT_CODE, NoFinishedResultSerializer
 from api.views import CreateRemediationView, DocumentDownloadView, DocumentStatusView
 from remediation.models import Remediation
 from remediation.tests.factories import (
@@ -343,6 +344,20 @@ class CreateRemediationViewTests(TestCase):
         self.assertEqual(response.status_code, 404)
         service.get_or_create_from_upload.assert_not_called()
         mock_process.enqueue.assert_not_called()
+
+    @patch("api.views.RemediationService", autospec=True, spec_set=True)
+    def test_dedupe_only_miss_carries_a_code_a_client_can_match_on(self, mock_service_cls) -> None:
+        mock_service_cls.return_value.find_finished_attempt.return_value = None
+
+        response = self._post({"file": PdfUploadFactory(), "dedupe_only": "true"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data["code"], NO_FINISHED_RESULT_CODE)
+        # The value itself is a contract with the WordPress plugin: do not change it casually.
+        self.assertEqual(response.data["code"], "no_finished_result")
+        self.assertTrue(response.data["detail"])
+        # The body is exactly what the schema documents, no more and no less.
+        self.assertEqual(set(response.data), set(NoFinishedResultSerializer().fields))
 
     @patch("api.views.RemediationService", autospec=True, spec_set=True)
     def test_dedupe_only_with_force_returns_400(self, mock_service_cls) -> None:
