@@ -173,10 +173,7 @@ class ArtifactService:
 
 
 class OCRService(ArtifactService):
-    """OCR + tagging in one call, via a patched fork of `opendataloader-pdf` (ADR 0010) that
-    fixes a confirmed upstream bug where hybrid mode's OCR-recovered text was silently
-    dropped from `tagged-pdf`/`pdf` output. Produces the tagged PDF directly.
-    """
+    """OCR + tagging in one call (ADR 0045). Produces the tagged PDF directly."""
 
     step = RemediationArtifact.Step.OCR
 

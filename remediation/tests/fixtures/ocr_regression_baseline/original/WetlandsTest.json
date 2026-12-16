@@ -55,11 +55,11 @@
   "structure_tag_counts": {
     "/Document": 1,
     "/Figure": 2,
-    "/H1": 7,
-    "/L": 3,
+    "/H1": 6,
+    "/L": 4,
     "/LBody": 10,
     "/LI": 10,
     "/Lbl": 10,
-    "/P": 23
+    "/P": 25
   }
 }

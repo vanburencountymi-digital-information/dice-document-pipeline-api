@@ -2,7 +2,7 @@
 
 `check_ocr_regression` only fingerprints text, metadata and tag counts. This measures
 what it misses: headings, lists, tables, figure alt text, repeated text, blank pages,
-and (when given) the original PDF to compare the text against. Same PDF in, same
+text no tag holds (screen readers skip it), and (when given) the original PDF to compare the text against. Same PDF in, same
 report out, so two runs (two library versions) can be compared.
 
 Headings, lists and tables are counted per page. Heading *text* is not recorded: the
@@ -14,6 +14,7 @@ open them.
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ WORSE_IF_HIGHER = (
     "heading_level_skips",
     "repeated_phrases",
     "words_missing_from_source",
+    "untagged_chars",
 )
 WORSE_IF_LOWER = ("headings",)
 # Shown in a comparison, but a change is not automatically bad (more lists might be a
@@ -133,6 +135,77 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
     return pages, order
 
 
+SHOW_TEXT = {"Tj", "TJ", "'", '"'}
+
+
+def _marked_as(operands: Any, resources: pikepdf.Object | None) -> str | None:
+    """What a BMC/BDC operator starts: "artifact", "tagged" (has an MCID) or neither."""
+    if str(operands[0]) == "/Artifact":
+        return "artifact"
+    if len(operands) < 2:
+        return None
+    properties = operands[1]
+    if isinstance(properties, pikepdf.Name):
+        named = resources.get("/Properties") if resources is not None else None
+        properties = named.get(str(properties)) if named is not None else None
+    return "tagged" if properties is not None and "/MCID" in properties else None
+
+
+def _without_tagged_text(
+    stream: pikepdf.Page | pikepdf.Object, resources: pikepdf.Object | None, seen: set[Any]
+) -> bytes:
+    """The content of a page or form with every tagged text operator taken out, so what
+    can still be extracted from it is the text no tag holds.
+    """
+    kept: list[Any] = []
+    marks: list[str | None] = []
+    xobjects = resources.get("/XObject") if resources is not None else None
+    for instruction in pikepdf.parse_content_stream(stream):
+        operator = str(instruction.operator)
+        tagged = "tagged" in marks and "artifact" not in marks
+        if operator in ("BMC", "BDC"):
+            marks.append(_marked_as(instruction.operands, resources))
+        elif operator == "EMC" and marks:
+            marks.pop()
+        elif operator == "Do" and xobjects is not None:
+            form = xobjects.get(str(instruction.operands[0]))
+            if form is not None and form.get("/Subtype") == pikepdf.Name.Form:
+                if tagged:
+                    continue
+                # A form can hold its own marked content.
+                if form.objgen not in seen:
+                    seen.add(form.objgen)
+                    form.write(_without_tagged_text(form, form.get("/Resources", resources), seen))
+        elif operator in SHOW_TEXT and tagged:
+            # ' and " also move to the next line, which the text after them relies on.
+            if operator == '"':
+                word_space, char_space, _ = instruction.operands
+                kept.append(([word_space], pikepdf.Operator("Tw")))
+                kept.append(([char_space], pikepdf.Operator("Tc")))
+            if operator in ("'", '"'):
+                kept.append(([], pikepdf.Operator("T*")))
+            continue
+        kept.append(instruction)
+    return pikepdf.unparse_content_stream(kept)
+
+
+def _untagged_chars(pdf_path: Path) -> list[int]:
+    """Per page, the visible and hidden-layer characters that no tag holds: artifacts
+    (page headers, footers, decoration) and unmarked content. Screen readers skip these.
+    """
+    stripped = io.BytesIO()
+    seen: set[Any] = set()
+    with pikepdf.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            content = _without_tagged_text(page, page.obj.get("/Resources"), seen)
+            page.obj.Contents = pdf.make_stream(content)
+            if "/Annots" in page.obj:
+                del page.obj.Annots
+        pdf.save(stripped)
+    with fitz.open(stream=stripped.getvalue(), filetype="pdf") as doc:
+        return [len("".join(page.get_text().split())) for page in doc]
+
+
 def _page_words(doc: fitz.Document) -> list[list[str]]:
     return [[word[4] for word in doc[i].get_text("words")] for i in range(doc.page_count)]
 
@@ -195,6 +268,7 @@ def analyze_pdf(
         structure, heading_order = _structure_by_page(pdf)
         words = _page_words(doc)
         document = _document_properties(pdf)
+    untagged = _untagged_chars(pdf_path)
 
     source_words = None
     if source_path is not None:
@@ -216,6 +290,7 @@ def analyze_pdf(
             "lists": page_structure.list_sizes,
             "tables": page_structure.tables,
             "figures": page_structure.figures,
+            "untagged_chars": untagged[number - 1],
             "tag_signature": hashlib.sha1(" ".join(page_structure.roles).encode()).hexdigest()[:10],
         }
         if source_words is not None:
@@ -243,6 +318,7 @@ def analyze_pdf(
         "figures_without_alt": sum(p.figures_without_alt for p in all_structure),
         "figures_with_placeholder_alt": sum(p.figures_with_placeholder_alt for p in all_structure),
         "links": sum(p.links for p in all_structure),
+        "untagged_chars": sum(untagged),
     }
     if source_words is not None:
         for key in ("repeated_phrases", "words_missing_from_source", "words_added_to_source"):
@@ -340,6 +416,13 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> Comp
         after_page = candidate["pages"].get(number)
         if after_page is None:
             continue
+        # Per page, because a gain on one page must not hide a loss on another.
+        before_untagged = baseline["pages"][number].get("untagged_chars")
+        after_untagged = after_page.get("untagged_chars")
+        if None not in (before_untagged, after_untagged) and after_untagged > before_untagged:
+            result.regressions.append(
+                f"page {number} untagged characters: {before_untagged} -> {after_untagged}"
+            )
         changes = _page_changes(baseline["pages"][number], after_page)
         if changes:
             result.page_changes.append(f"page {number}: " + "; ".join(changes))

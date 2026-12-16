@@ -51,10 +51,13 @@ We don't yet know whether the two stacks differ on them.
 
 ## Baselines and page readings
 
-- **Baselines.** All 17 `boc1020-*` slices have a report in `../quality_baseline/`, recorded from
-  the production stack (v5.10.0: docling fork 2.118.0, opendataloader-pdf 2.5.0). Always record
-  baselines from production, never from the candidate, so a comparison shows what the upgrade
-  changes. Time-per-step values vary between runs; the compare ignores them.
+- **Baselines.** All 17 `boc1020-*` slices have a report in `../quality_baseline/`, re-recorded on
+  2026-12-16 from the Accessure build (ADR 0045), before it had run on staging. Time-per-step
+  values vary between runs; the compare ignores them.
+- **Known losses in the baselines.** The checks pass with these, so a pass does not mean they
+  are fixed: hidden résumé lists in `pages272-274` (DIC-3409), garbled form text in `pages18-21`
+  (DIC-3410), lost headings (DIC-3411), table rows sharing cells in `pages119-121` (DIC-3412),
+  and missing sentences in `original/WetlandsTest.pdf` (DIC-3212).
 - **Text fingerprints.** All slices also have one in `../ocr_regression_baseline/` for
   `make check-ocr-regression`. Add one for each new slice with `ARGS=--record`, once the OCR
   server is fully started.

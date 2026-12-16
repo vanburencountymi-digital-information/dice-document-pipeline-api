@@ -21,9 +21,10 @@
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "e85744257a",
-      "words": 6,
-      "words_added_to_source": 3,
+      "tag_signature": "afcb0a0f98",
+      "untagged_chars": 0,
+      "words": 3,
+      "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "2": {
@@ -34,20 +35,24 @@
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "be3a8bff23",
-      "words": 177,
-      "words_added_to_source": 0,
+      "tag_signature": "5429f08096",
+      "untagged_chars": 0,
+      "words": 178,
+      "words_added_to_source": 1,
       "words_missing_from_source": 0
     },
     "3": {
       "figures": 1,
-      "headings": [],
+      "headings": [
+        1
+      ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "690272684b",
-      "words": 5,
-      "words_added_to_source": 3,
+      "tag_signature": "afcb0a0f98",
+      "untagged_chars": 0,
+      "words": 2,
+      "words_added_to_source": 0,
       "words_missing_from_source": 0
     }
   },
@@ -58,7 +63,7 @@
         "7.1/10": 1,
         "7.1/8": 1,
         "7.2/22": 3,
-        "7.2/34": 32
+        "7.2/34": 27
       }
     },
     "link_tag": {
@@ -70,12 +75,12 @@
       "verapdf": {}
     },
     "ocr": {
-      "seconds": 53.3,
+      "seconds": 35.1,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
         "7.2/22": 3,
-        "7.2/34": 32
+        "7.2/34": 27
       }
     },
     "source": {
@@ -91,24 +96,26 @@
   },
   "tag_counts": {
     "/Figure": 3,
-    "/H1": 2,
-    "/P": 9
+    "/H1": 3,
+    "/P": 9,
+    "/Span": 4
   },
   "totals": {
-    "empty_pages": 0,
+    "empty_pages": 2,
     "figures": 3,
     "figures_with_placeholder_alt": 3,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 2,
+    "headings": 3,
     "links": 0,
     "list_items": 0,
     "lists": 0,
     "repeated_phrases": 0,
     "tables": 0,
     "tables_without_headers": 0,
-    "words": 188,
-    "words_added_to_source": 6,
+    "untagged_chars": 0,
+    "words": 183,
+    "words_added_to_source": 1,
     "words_missing_from_source": 0
   },
   "verapdf": {}

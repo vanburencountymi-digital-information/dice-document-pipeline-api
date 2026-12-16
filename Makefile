@@ -52,7 +52,7 @@ test:
 	docker compose run --rm app python manage.py test --settings=config.test_settings
 
 # Not part of `make test`/CI — needs the real opendataloader-hybrid container and is meant
-# to be run by hand before/after bumping torch, the Docling fork, or opendataloader-pdf.
+# to be run by hand before/after bumping torch, Docling, opendataloader-pdf or Accessure.
 # See README.md's "Dependency Upgrades" section. Pass ARGS=--record to (re)generate the
 # committed baseline instead of comparing against it. The baseline folder is mounted so
 # --record writes to your checkout; without it the files vanish with the container.

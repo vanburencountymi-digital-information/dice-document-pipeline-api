@@ -16,13 +16,11 @@
   "page_count": 3,
   "page_text": [
     [
-      "MILLER",
-      "JOHNSON",
-      "Attorneys",
       "9: VALUE-ADDED",
       "SERVICES"
     ],
     [
+      "0",
       "Webinars",
       "Podcasts",
       "Large Network",
@@ -43,16 +41,14 @@
       "Current News"
     ],
     [
-      "MILLER",
-      "JOHNSON",
-      "Attorneys",
       "10: CONCLUSION"
     ]
   ],
   "structure_tag_counts": {
     "/Document": 1,
     "/Figure": 3,
-    "/H1": 2,
-    "/P": 9
+    "/H1": 3,
+    "/P": 9,
+    "/Span": 4
   }
 }

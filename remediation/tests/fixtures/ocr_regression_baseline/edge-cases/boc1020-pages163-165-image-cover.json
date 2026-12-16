@@ -16,9 +16,8 @@
   "page_count": 3,
   "page_text": [
     [
-      "COUN",
-      "JOSEPH",
-      "ST.",
+      "COUNT",
+      "STATEOFMICHIG",
       "COUNTY ADMINISTRATOR",
       "Telephone:  (269) 467-5617",
       "125 Main St.",
@@ -27,9 +26,6 @@
       "BOARD AGENDA REQUEST FORM",
       "PROPOSED FOR BOARD MEETING OF:",
       "FUNDING '(7$,/6 ()XQGLQJ\u00036RXUFH\u000f\u0003%XGJHW\u0003$PRXQW\u000f\u0003*/\u0003\u0006\u000f\u0003HWF\u0011):",
-      "STATE",
-      "OFMICHIG",
-      "8",
       "'(6&5,37,21\u00032)\u0003$&7,21\u0012%$&.*5281'\u0003",
       "GROODU\u0003DPRXQW\u000f\u0003SXUSRVH",
       "",
@@ -65,13 +61,13 @@
     ],
     [
       "DLZ",
+      "SLJOSEPH COUNTY",
       "REQUEST FOR PROPOSALS",
       "MICHIGAN-INDIANA STATE ",
       "LINE REMONUMENTATION ",
       "PROJECT                           ",
       "GRANT BCC MI-IN 26-104",
-      "DUE: OCTOBER 5, 2026",
-      "SLJOSEPH COUNTY"
+      "DUE: OCTOBER 5, 2026"
     ],
     [
       "October 5, 2026",
@@ -118,7 +114,8 @@
   "structure_tag_counts": {
     "/Document": 1,
     "/Figure": 8,
-    "/H1": 6,
-    "/P": 30
+    "/H1": 7,
+    "/P": 27,
+    "/Span": 7
   }
 }

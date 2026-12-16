@@ -22,6 +22,7 @@
       "repeated_phrases": 0,
       "tables": 1,
       "tag_signature": "6b78bebaac",
+      "untagged_chars": 33,
       "words": 33,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -30,13 +31,13 @@
       "figures": 0,
       "headings": [
         1,
-        1,
         1
       ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "38d4aad3d0",
+      "tag_signature": "6c01fe94f8",
+      "untagged_chars": 33,
       "words": 257,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -47,10 +48,13 @@
         1,
         1
       ],
-      "lists": [],
+      "lists": [
+        2
+      ],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "41270e9b3f",
+      "tag_signature": "833b93af2e",
+      "untagged_chars": 33,
       "words": 257,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -64,7 +68,7 @@
         "7.1/8": 1,
         "7.2/22": 3,
         "7.2/24": 3,
-        "7.2/34": 791,
+        "7.2/34": 754,
         "7.21.4.1/1": 2
       }
     },
@@ -81,13 +85,13 @@
       }
     },
     "ocr": {
-      "seconds": 73.9,
+      "seconds": 66.3,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
         "7.2/22": 3,
         "7.2/24": 3,
-        "7.2/34": 791,
+        "7.2/34": 754,
         "7.21.4.1/1": 2
       }
     },
@@ -107,9 +111,14 @@
     }
   },
   "tag_counts": {
-    "/H1": 6,
+    "/H1": 5,
+    "/L": 1,
+    "/LBody": 2,
+    "/LI": 2,
+    "/Lbl": 2,
     "/Link": 3,
-    "/P": 375,
+    "/P": 376,
+    "/Span": 7,
     "/TD": 311,
     "/TH": 38,
     "/TR": 45,
@@ -121,13 +130,14 @@
     "figures_with_placeholder_alt": 0,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 6,
+    "headings": 5,
     "links": 3,
-    "list_items": 0,
-    "lists": 0,
+    "list_items": 2,
+    "lists": 1,
     "repeated_phrases": 0,
     "tables": 5,
     "tables_without_headers": 0,
+    "untagged_chars": 99,
     "words": 547,
     "words_added_to_source": 0,
     "words_missing_from_source": 0

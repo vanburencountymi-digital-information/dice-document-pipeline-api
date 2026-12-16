@@ -8,13 +8,10 @@ from remediation.adapters.base import OCRAdapter
 
 
 class OpenDataLoaderAdapter(OCRAdapter):
-    """Wraps OpenDataLoader's Python API to OCR and build a tagged PDF in one call (ADR 0010).
+    """Wraps OpenDataLoader's Python API to OCR and build a tagged PDF in one call.
 
-    Requests `format="tagged-pdf"` directly — this pipeline runs its own patched fork of
-    `opendataloader-pdf` (see ADR 0010) that fixes a confirmed upstream bug where hybrid
-    mode's AI-backend-recovered OCR text was silently dropped from `tagged-pdf`/`pdf`
-    output. With that fixed, one call does the whole job: OCR, structure detection, and
-    writing the actual tagged PDF, same as OpenDataLoader's own native mode always could.
+    The jar it starts is Accessure's (ADR 0045), which the Dockerfile puts in place of the
+    package's own, since `opendataloader-pdf` no longer writes `tagged-pdf`.
 
     Always runs in `--hybrid docling-fast` mode per ADR 0004 — not configurable, since the
     ADR didn't decide to support a non-hybrid fallback. That backend lives at `hybrid_url`,
