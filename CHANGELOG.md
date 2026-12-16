@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.15.0 (2026-12-16)
+
+### Features
+
+- Move to standard opendataloader-pdf and docling releases, adopt Accessure (DIC-3347)
+  ([#57](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/57),
+  [`ae6f72d`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/ae6f72d4406207dacff82717777fe288845cc16c))
+
+
 ## v5.14.1 (2026-12-09)
 
 ### Bug Fixes
