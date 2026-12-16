@@ -7,7 +7,7 @@ adapter against every real PDF under `remediation/tests/fixtures/original/` and
 `remediation/tests/fixtures/edge-cases/`, and reports a diff of a text/metadata/structure
 fingerprint against a committed baseline — both as a terminal summary and, for any fixture
 that changed, a color-coded HTML diff under `remediation/tests/diff_history/<run timestamp>/`
-— so a torch/Docling-fork/opendataloader-pdf version bump that changes real OCR output is
+— so a torch, Docling, opendataloader-pdf or Accessure version bump that changes real OCR output is
 visible and reviewable, not just a pass/fail.
 
 Deliberately not pass/fail: an intentional model/library improvement is *expected* to change
@@ -142,8 +142,8 @@ def _build_fingerprint(adapter: OpenDataLoaderAdapter, fixture_path: Path) -> di
 class Command(BaseCommand):
     """Diffs real opendataloader-hybrid OCR/tagging output (text, PDF metadata,
     structure-tag counts, or an extraction error) against a committed baseline — a
-    presaved-output regression *report* for major dependency bumps (torch, the Docling
-    fork, opendataloader-pdf), not a pass/fail gate. Not run on every PR.
+    presaved-output regression *report* for major dependency bumps (torch, Docling,
+    opendataloader-pdf, Accessure), not a pass/fail gate. Not run on every PR.
     """
 
     help = (

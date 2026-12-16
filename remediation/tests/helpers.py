@@ -136,10 +136,22 @@ def make_tagged_pdf(path: Path, pages: list[dict[str, Any]]) -> Path:
     return path
 
 
+def show_text_operators(text: str, y: int = 700) -> str:
+    """Content stream operators that show `text` on its own line.
+
+    Takes: text (str), y (int, height on the page).
+    Returns: str.
+    """
+    return f"BT /F1 12 Tf 72 {y} Td ({text}) Tj ET"
+
+
 def make_content_pdf(path: Path, content: str, *, form: str | None = None) -> Path:
     """Writes a one-page PDF with exactly this content stream, for marked-content checks.
     Font /F1 is available, /Named is a property list with an MCID, and `form` is the
     content of a form XObject drawn with `/Fm1 Do`.
+
+    Takes: path (Path to write), content (str), form (str or None).
+    Returns: Path, the same as `path`.
     """
     pdf = pikepdf.new()
     font = pdf.make_indirect(

@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from parameterized import parameterized
 
 from remediation.pdf_quality import analyze_pdf, compare_reports
-from remediation.tests.helpers import make_content_pdf, make_tagged_pdf
+from remediation.tests.helpers import make_content_pdf, make_tagged_pdf, show_text_operators
 
 SENTENCE = "the board approved the budget amendment as presented"
 
@@ -115,10 +115,6 @@ class AnalyzePdfTests(SimpleTestCase):
             self.analyze([{"text": SENTENCE}, {"text": SENTENCE}], source_path=source)
 
 
-def line(text: str, y: int = 700) -> str:
-    return f"BT /F1 12 Tf 72 {y} Td ({text}) Tj ET"
-
-
 class UntaggedCharsTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -129,15 +125,20 @@ class UntaggedCharsTests(SimpleTestCase):
 
     @parameterized.expand(
         [
-            ("no_marked_content", line("abc"), None, 3),
-            ("inline_mcid", f"/P <</MCID 0>> BDC {line('abc')} EMC", None, 0),
-            ("named_mcid", f"/P /Named BDC {line('abc')} EMC", None, 0),
-            ("artifact", f"/Artifact BMC {line('abc')} EMC", None, 3),
-            ("artifact_inside_tag", f"/P /Named BDC /Artifact BMC {line('ab')} EMC EMC", None, 2),
-            ("span_without_mcid", f"/Span BMC {line('abc')} EMC", None, 3),
+            ("no_marked_content", show_text_operators("abc"), None, 3),
+            ("inline_mcid", f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC", None, 0),
+            ("named_mcid", f"/P /Named BDC {show_text_operators('abc')} EMC", None, 0),
+            ("artifact", f"/Artifact BMC {show_text_operators('abc')} EMC", None, 3),
+            (
+                "artifact_inside_tag",
+                f"/P /Named BDC /Artifact BMC {show_text_operators('ab')} EMC EMC",
+                None,
+                2,
+            ),
+            ("span_without_mcid", f"/Span BMC {show_text_operators('abc')} EMC", None, 3),
             (
                 "tagged_and_not",
-                f"/P /Named BDC {line('abc')} EMC {line('de', 600)}",
+                f"/P /Named BDC {show_text_operators('abc')} EMC {show_text_operators('de', 600)}",
                 None,
                 2,
             ),
@@ -147,9 +148,26 @@ class UntaggedCharsTests(SimpleTestCase):
                 None,
                 1,
             ),
-            ("text_in_tagged_form", "/P /Named BDC /Fm1 Do EMC", line("abc"), 0),
-            ("text_in_untagged_form", "/Fm1 Do", line("abc"), 3),
-            ("form_with_its_own_tags", "/Fm1 Do", f"/P <</MCID 0>> BDC {line('abc')} EMC", 0),
+            ("text_in_tagged_form", "/P /Named BDC /Fm1 Do EMC", show_text_operators("abc"), 0),
+            ("text_in_untagged_form", "/Fm1 Do", show_text_operators("abc"), 3),
+            (
+                "form_with_its_own_tags",
+                "/Fm1 Do",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                0,
+            ),
+            (
+                "tagged_form_inside_artifact",
+                "/Artifact BMC /Fm1 Do EMC",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                3,
+            ),
+            (
+                "tagged_form_also_drawn_inside_artifact",
+                "/Fm1 Do /Artifact BMC /Fm1 Do EMC",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                3,
+            ),
         ]
     )
     def test_counts_characters_no_tag_holds(

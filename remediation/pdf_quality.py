@@ -2,8 +2,9 @@
 
 `check_ocr_regression` only fingerprints text, metadata and tag counts. This measures
 what it misses: headings, lists, tables, figure alt text, repeated text, blank pages,
-text no tag holds (screen readers skip it), and (when given) the original PDF to compare the text against. Same PDF in, same
-report out, so two runs (two library versions) can be compared.
+text no tag holds (screen readers skip it), and (when given) the original PDF to compare
+the text against. Same PDF in, same report out, so two runs (two library versions) can be
+compared.
 
 Headings, lists and tables are counted per page. Heading *text* is not recorded: the
 PDF only links a tag to its text through font-encoded content streams, which is not
@@ -18,6 +19,7 @@ import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -138,31 +140,50 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
 SHOW_TEXT = {"Tj", "TJ", "'", '"'}
 
 
-def _marked_as(operands: Any, resources: pikepdf.Object | None) -> str | None:
-    """What a BMC/BDC operator starts: "artifact", "tagged" (has an MCID) or neither."""
+class Mark(Enum):
+    ARTIFACT = auto()
+    TAGGED = auto()  # has an MCID
+
+
+def _marked_as(operands: Any, resources: pikepdf.Object | None) -> Mark | None:
+    """Says what a BMC/BDC operator starts.
+
+    Takes: operands (the operator's operands), resources (of its page or form, or None).
+    Returns: Mark, or None for marked content that is neither.
+    """
     if str(operands[0]) == "/Artifact":
-        return "artifact"
+        return Mark.ARTIFACT
     if len(operands) < 2:
         return None
     properties = operands[1]
     if isinstance(properties, pikepdf.Name):
         named = resources.get("/Properties") if resources is not None else None
         properties = named.get(str(properties)) if named is not None else None
-    return "tagged" if properties is not None and "/MCID" in properties else None
+    has_mcid = properties is not None and "/MCID" in properties
+    return Mark.TAGGED if has_mcid else None
 
 
-def _without_tagged_text(
-    stream: pikepdf.Page | pikepdf.Object, resources: pikepdf.Object | None, seen: set[Any]
+def _strip_tagged_text(
+    pdf: pikepdf.Pdf,
+    stream: pikepdf.Page | pikepdf.Object,
+    resources: pikepdf.Object | None,
+    copies: dict[Any, pikepdf.Stream],
 ) -> bytes:
-    """The content of a page or form with every tagged text operator taken out, so what
-    can still be extracted from it is the text no tag holds.
+    """Takes every tagged text operator out of a page or form, so what can still be
+    extracted is the text no tag holds. A form it draws is swapped for a stripped copy,
+    added to `resources`, so only use it on a throwaway copy of the PDF.
+
+    Takes: pdf (that owns `stream`), stream (page or form), resources (its resources, or
+    None), copies (stripped copy of each form, by the original's objgen; added to).
+    Returns: bytes, the new content of `stream`. The caller writes it back.
     """
     kept: list[Any] = []
-    marks: list[str | None] = []
+    marks: list[Mark | None] = []
     xobjects = resources.get("/XObject") if resources is not None else None
     for instruction in pikepdf.parse_content_stream(stream):
         operator = str(instruction.operator)
-        tagged = "tagged" in marks and "artifact" not in marks
+        artifact = Mark.ARTIFACT in marks
+        tagged = Mark.TAGGED in marks and not artifact
         if operator in ("BMC", "BDC"):
             marks.append(_marked_as(instruction.operands, resources))
         elif operator == "EMC" and marks:
@@ -172,10 +193,14 @@ def _without_tagged_text(
             if form is not None and form.get("/Subtype") == pikepdf.Name.Form:
                 if tagged:
                     continue
-                # A form can hold its own marked content.
-                if form.objgen not in seen:
-                    seen.add(form.objgen)
-                    form.write(_without_tagged_text(form, form.get("/Resources", resources), seen))
+                # A form can hold its own marked content. Inside an artifact none of it
+                # counts, so the original is drawn. The same form can be drawn both ways,
+                # which is why it is copied and not rewritten.
+                if not artifact:
+                    name = pikepdf.Name(f"{instruction.operands[0]}Stripped")
+                    xobjects[name] = _stripped_form(pdf, form, resources, copies)
+                    kept.append(([name], pikepdf.Operator("Do")))
+                    continue
         elif operator in SHOW_TEXT and tagged:
             # ' and " also move to the next line, which the text after them relies on.
             if operator == '"':
@@ -189,16 +214,44 @@ def _without_tagged_text(
     return pikepdf.unparse_content_stream(kept)
 
 
+def _stripped_form(
+    pdf: pikepdf.Pdf,
+    form: pikepdf.Object,
+    resources: pikepdf.Object | None,
+    copies: dict[Any, pikepdf.Stream],
+) -> pikepdf.Stream:
+    """Copies a form XObject and takes the tagged text out of the copy.
+
+    Takes: pdf (that owns `form`), form, resources (of whatever draws it, used if the form
+    has none), copies (as for `_strip_tagged_text`).
+    Returns: pikepdf.Stream, the stripped copy.
+    """
+    if form.objgen not in copies:
+        copy = pikepdf.Stream(pdf, b"")
+        for key, value in form.stream_dict.items():
+            if key not in ("/Length", "/Filter", "/DecodeParms"):
+                copy[key] = value
+        # Stored before recursing, so a form that draws itself ends.
+        copies[form.objgen] = copy
+        copy.write(_strip_tagged_text(pdf, form, form.get("/Resources", resources), copies))
+    return copies[form.objgen]
+
+
 def _untagged_chars(pdf_path: Path) -> list[int]:
-    """Per page, the visible and hidden-layer characters that no tag holds: artifacts
+    """Counts the visible and hidden-layer characters that no tag holds: artifacts
     (page headers, footers, decoration) and unmarked content. Screen readers skip these.
+
+    Takes: pdf_path (Path), which is not changed.
+    Returns: list[int], one count per page.
     """
     stripped = io.BytesIO()
-    seen: set[Any] = set()
+    copies: dict[Any, pikepdf.Stream] = {}
     with pikepdf.open(pdf_path) as pdf:
         for page in pdf.pages:
-            content = _without_tagged_text(page, page.obj.get("/Resources"), seen)
+            content = _strip_tagged_text(pdf, page, page.obj.get("/Resources"), copies)
             page.obj.Contents = pdf.make_stream(content)
+            # Text extraction would also read annotations and form fields, which are not
+            # page content and would all count as untagged.
             if "/Annots" in page.obj:
                 del page.obj.Annots
         pdf.save(stripped)
