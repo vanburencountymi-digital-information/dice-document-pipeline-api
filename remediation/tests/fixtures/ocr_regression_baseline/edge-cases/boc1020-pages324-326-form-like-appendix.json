@@ -16,8 +16,7 @@
   "page_count": 3,
   "page_text": [
     [
-      "ATTORNEYS",
-      " Corporate Counsel Legal Services Proposal for St. Joseph County ",
+      "Corporate Counsel Legal Services Proposal for St. Joseph County ",
       "43 ",
       "H. APPENDIX B - Fee Proposal ",
       "Please provide your proposed fee schedule below. ",
@@ -120,7 +119,8 @@
   "structure_tag_counts": {
     "/Document": 1,
     "/H1": 10,
-    "/P": 53,
+    "/P": 49,
+    "/Span": 9,
     "/TD": 10,
     "/TH": 2,
     "/TR": 6,

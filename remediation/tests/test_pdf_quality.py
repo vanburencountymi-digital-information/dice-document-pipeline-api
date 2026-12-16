@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from parameterized import parameterized
 
 from remediation.pdf_quality import analyze_pdf, compare_reports
-from remediation.tests.helpers import make_tagged_pdf
+from remediation.tests.helpers import make_content_pdf, make_tagged_pdf, show_text_operators
 
 SENTENCE = "the board approved the budget amendment as presented"
 
@@ -113,6 +113,72 @@ class AnalyzePdfTests(SimpleTestCase):
         source = make_tagged_pdf(self.dir / "source.pdf", [{"text": SENTENCE}])
         with self.assertRaises(ValueError):
             self.analyze([{"text": SENTENCE}, {"text": SENTENCE}], source_path=source)
+
+
+class UntaggedCharsTests(SimpleTestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        temp = TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.dir = Path(temp.name)
+
+    @parameterized.expand(
+        [
+            ("no_marked_content", show_text_operators("abc"), None, 3),
+            ("inline_mcid", f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC", None, 0),
+            ("named_mcid", f"/P /Named BDC {show_text_operators('abc')} EMC", None, 0),
+            ("artifact", f"/Artifact BMC {show_text_operators('abc')} EMC", None, 3),
+            (
+                "artifact_inside_tag",
+                f"/P /Named BDC /Artifact BMC {show_text_operators('ab')} EMC EMC",
+                None,
+                2,
+            ),
+            ("span_without_mcid", f"/Span BMC {show_text_operators('abc')} EMC", None, 3),
+            (
+                "tagged_and_not",
+                f"/P /Named BDC {show_text_operators('abc')} EMC {show_text_operators('de', 600)}",
+                None,
+                2,
+            ),
+            (
+                "next_line_operators",
+                "BT /F1 12 Tf 14 TL 72 700 Td /P /Named BDC (ab) ' 1 1 (cd) \" EMC (e) ' ET",
+                None,
+                1,
+            ),
+            ("text_in_tagged_form", "/P /Named BDC /Fm1 Do EMC", show_text_operators("abc"), 0),
+            ("text_in_untagged_form", "/Fm1 Do", show_text_operators("abc"), 3),
+            (
+                "form_with_its_own_tags",
+                "/Fm1 Do",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                0,
+            ),
+            (
+                "tagged_form_inside_artifact",
+                "/Artifact BMC /Fm1 Do EMC",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                3,
+            ),
+            (
+                "tagged_form_also_drawn_inside_artifact",
+                "/Fm1 Do /Artifact BMC /Fm1 Do EMC",
+                f"/P <</MCID 0>> BDC {show_text_operators('abc')} EMC",
+                3,
+            ),
+        ]
+    )
+    def test_counts_characters_no_tag_holds(
+        self, name: str, content: str, form: str | None, expected: int
+    ) -> None:
+        path = make_content_pdf(self.dir / f"{name}.pdf", content, form=form)
+
+        result = analyze_pdf(path)
+
+        self.assertEqual(result["pages"]["1"]["untagged_chars"], expected)
+        self.assertEqual(result["totals"]["untagged_chars"], expected)
 
 
 def report(**totals: Any) -> dict[str, Any]:
@@ -230,6 +296,15 @@ class CompareReportsTests(SimpleTestCase):
         comparison = compare_reports(with_truth(1.0), with_truth(0.5))
 
         self.assertEqual(comparison.regressions, ["OCR page 1 reading order: 1.0 -> 0.5"])
+
+    def test_more_untagged_text_on_one_page_is_a_regression_even_if_the_total_falls(self) -> None:
+        baseline, candidate = report(untagged_chars=50), report(untagged_chars=20)
+        baseline["pages"] = {"1": page(untagged_chars=50), "2": page(untagged_chars=0)}
+        candidate["pages"] = {"1": page(untagged_chars=0), "2": page(untagged_chars=20)}
+
+        comparison = compare_reports(baseline, candidate)
+
+        self.assertEqual(comparison.regressions, ["page 2 untagged characters: 0 -> 20"])
 
     def test_reports_without_ocr_truth_compare_as_before(self) -> None:
         self.assertEqual(compare_reports(report(), report()).regressions, [])

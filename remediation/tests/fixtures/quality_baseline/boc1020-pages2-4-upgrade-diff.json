@@ -38,38 +38,42 @@
         2
       ],
       "repeated_phrases": 0,
-      "tables": 1,
-      "tag_signature": "59268b8cc2",
+      "tables": 0,
+      "tag_signature": "ce42c5763b",
+      "untagged_chars": 0,
       "words": 220,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "2": {
       "figures": 0,
-      "headings": [],
+      "headings": [
+        1,
+        1
+      ],
       "lists": [
         2
       ],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "aec3b99a89",
+      "tag_signature": "a3a3f45130",
+      "untagged_chars": 0,
       "words": 191,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "3": {
       "figures": 0,
-      "headings": [
-        1,
-        1,
-        1
-      ],
+      "headings": [],
       "lists": [
-        12
+        2,
+        3,
+        4
       ],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "c84877dec4",
+      "tag_signature": "53231a96a0",
+      "untagged_chars": 0,
       "words": 294,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -83,30 +87,30 @@
         "7.1/8": 1,
         "7.2/22": 9,
         "7.2/24": 9,
-        "7.2/34": 570,
+        "7.2/34": 565,
         "7.21.4.1/1": 2
       }
     },
     "link_tag": {
-      "seconds": 0.0,
+      "seconds": 0.1,
       "verapdf": {
         "7.21.4.1/1": 2
       }
     },
     "metadata": {
-      "seconds": 0.0,
+      "seconds": 0.1,
       "verapdf": {
         "7.21.4.1/1": 2
       }
     },
     "ocr": {
-      "seconds": 90.4,
+      "seconds": 5.7,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
         "7.2/22": 9,
         "7.2/24": 9,
-        "7.2/34": 570,
+        "7.2/34": 565,
         "7.21.4.1/1": 2,
         "7.21.4.2/2": 1
       }
@@ -128,17 +132,14 @@
     }
   },
   "tag_counts": {
-    "/H1": 3,
-    "/L": 4,
-    "/LBody": 20,
-    "/LI": 20,
-    "/Lbl": 20,
+    "/H1": 2,
+    "/L": 6,
+    "/LBody": 17,
+    "/LI": 17,
+    "/Lbl": 17,
     "/Link": 9,
-    "/P": 41,
-    "/TD": 9,
-    "/TH": 3,
-    "/TR": 4,
-    "/Table": 1
+    "/P": 33,
+    "/Span": 16
   },
   "totals": {
     "empty_pages": 0,
@@ -146,13 +147,14 @@
     "figures_with_placeholder_alt": 0,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 3,
+    "headings": 2,
     "links": 9,
-    "list_items": 20,
-    "lists": 4,
+    "list_items": 17,
+    "lists": 6,
     "repeated_phrases": 0,
-    "tables": 1,
+    "tables": 0,
     "tables_without_headers": 0,
+    "untagged_chars": 0,
     "words": 705,
     "words_added_to_source": 0,
     "words_missing_from_source": 0

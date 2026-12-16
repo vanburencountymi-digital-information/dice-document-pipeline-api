@@ -102,7 +102,7 @@ default_storage.exists("remediations/<service_account_id>/<remediation_id>/filen
 
 ## Pipeline steps
 
-If all steps are enabled via environment variable, a document upload runs through the following steps in order (see [ADR 0003](docs/adrs/0003-pipeline-steps-and-branching.md) and [ADR 0010](docs/adrs/0010-fix-opendataloader-hybrid-tagging-upstream.md)):
+If all steps are enabled via environment variable, a document upload runs through the following steps in order (see [ADR 0003](docs/adrs/0003-pipeline-steps-and-branching.md) and [ADR 0045](docs/adrs/0045-standard-releases-and-accessure.md)):
 
 1. `PrecheckService` → Verify with veraPDF
 2. `OCRService` → OCR + build tagged PDF via OpenDataLoader
@@ -206,16 +206,14 @@ However, upgrading a major dependency might mean that jobs that previously ended
 
 ### Upgrading the Document Pipeline
 
-We run versions of OpenDataLoader and Docling that carry bug fixes their official releases don't have yet:
-- **OpenDataLoader:** built from a fixed point in the original project's code (see `Dockerfile`).
-- **Docling:** our own fork, which is our copy of the code with extra fixes (see `requirements-opendataloader-hybrid.txt`).
+We use standard releases ([ADR 0045](docs/adrs/0045-standard-releases-and-accessure.md)):
+- **OpenDataLoader and Docling:** versions set in `requirements.txt` and `requirements-opendataloader-hybrid.txt`.
+- **Accessure:** writes the tags. Its version is set in the `Dockerfile`.
 
-We check now and then for new releases; once one has the fixes, we will switch to it.
-
-Use this section before accepting a new version of anything that reads or tags PDFs: Docling, OpenDataLoader (the jar or the pip package), torch, or a fork pin in `Dockerfile.opendataloader-hybrid` or `requirements-opendataloader-hybrid.txt`. A passing veraPDF score alone is not enough. A new version can pass veraPDF and still lose headings, split lists or repeat text.
+Use this section before accepting a new version of anything that reads or tags PDFs: Docling, OpenDataLoader, Accessure, or torch. A passing veraPDF score alone is not enough. A new version can pass veraPDF and still lose headings, split lists or repeat text.
 
 **What the checks are.** Both need the real `opendataloader-hybrid` container running, so neither is part of `make test` or CI. They are manual checks around an upgrade.
-- `make check-pdf-quality` is the main one. It runs the real pipeline (no alt text) on every slice in `remediation/tests/fixtures/edge-cases/boc1020-*.pdf` and compares with the saved results in `remediation/tests/fixtures/quality_baseline/`. It counts headings, list items, tables (and whether they have header cells), figures (and placeholder alt text like "image 6"), blank pages, repeated or lost text, and veraPDF failures after each step. For the pages with a transcription (`remediation/tests/fixtures/ocr_truth/`), it also scores words, numbers and reading order. It fails if anything got worse.
+- `make check-pdf-quality` is the main one. It runs the real pipeline (no alt text) on every slice in `remediation/tests/fixtures/edge-cases/boc1020-*.pdf` and compares with the saved results in `remediation/tests/fixtures/quality_baseline/`. It counts headings, list items, tables (and whether they have header cells), figures (and placeholder alt text like "image 6"), blank pages, repeated or lost text, text with no tag (screen readers skip it), and veraPDF failures after each step. For the pages with a transcription (`remediation/tests/fixtures/ocr_truth/`), it also scores words, numbers and reading order. It fails if anything got worse.
 - `make check-ocr-regression` is thinner: it compares text and tag counts of the PDFs in `remediation/tests/fixtures/original/` and `edge-cases/` against `remediation/tests/fixtures/ocr_regression_baseline/`. Any fixture without a saved fingerprint stops it, so record one first with `make check-ocr-regression ARGS=--record` (from the production setup).
 
 **Steps**

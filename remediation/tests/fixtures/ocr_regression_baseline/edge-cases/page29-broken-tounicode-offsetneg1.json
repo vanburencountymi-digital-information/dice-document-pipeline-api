@@ -63,7 +63,8 @@
   "structure_tag_counts": {
     "/Document": 1,
     "/H1": 2,
-    "/P": 19,
+    "/P": 22,
+    "/Span": 15,
     "/TD": 32,
     "/TH": 4,
     "/TR": 9,

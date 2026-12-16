@@ -33,12 +33,14 @@
     "1": {
       "figures": 0,
       "headings": [
+        1,
         1
       ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "d7750b347d",
+      "tag_signature": "8fcd0dedfd",
+      "untagged_chars": 33,
       "words": 185,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -47,13 +49,13 @@
       "figures": 0,
       "headings": [
         1,
-        1,
         1
       ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "75aed83e69",
+      "tag_signature": "c8387a44e5",
+      "untagged_chars": 33,
       "words": 142,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -62,13 +64,15 @@
       "figures": 0,
       "headings": [
         1,
-        1,
         1
       ],
-      "lists": [],
+      "lists": [
+        2
+      ],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "c4b509fc14",
+      "tag_signature": "18e5d2c53f",
+      "untagged_chars": 33,
       "words": 249,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -79,10 +83,13 @@
         1,
         1
       ],
-      "lists": [],
+      "lists": [
+        2
+      ],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "b2206d0b1f",
+      "tag_signature": "31c0f8e4b4",
+      "untagged_chars": 33,
       "words": 332,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -99,7 +106,8 @@
       ],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "6b8c7e1b5e",
+      "tag_signature": "f5e05bc20e",
+      "untagged_chars": 33,
       "words": 263,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -113,7 +121,8 @@
       "lists": [],
       "repeated_phrases": 0,
       "tables": 2,
-      "tag_signature": "3b3366ccd8",
+      "tag_signature": "de0fb529ec",
+      "untagged_chars": 33,
       "words": 164,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -125,10 +134,9 @@
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
-        "7.2/21": 2,
         "7.2/22": 7,
         "7.2/24": 7,
-        "7.2/34": 1609,
+        "7.2/34": 1577,
         "7.21.4.1/1": 2
       }
     },
@@ -145,14 +153,13 @@
       }
     },
     "ocr": {
-      "seconds": 162.9,
+      "seconds": 118.1,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
-        "7.2/21": 2,
         "7.2/22": 7,
         "7.2/24": 7,
-        "7.2/34": 1609,
+        "7.2/34": 1577,
         "7.21.4.1/1": 2,
         "7.21.4.2/2": 1
       }
@@ -174,14 +181,15 @@
     }
   },
   "tag_counts": {
-    "/H1": 13,
-    "/L": 2,
-    "/LBody": 5,
-    "/LI": 5,
-    "/Lbl": 5,
+    "/H1": 12,
+    "/L": 4,
+    "/LBody": 9,
+    "/LI": 9,
+    "/Lbl": 9,
     "/Link": 7,
-    "/P": 765,
-    "/TD": 629,
+    "/P": 800,
+    "/Span": 15,
+    "/TD": 624,
     "/TH": 88,
     "/TR": 95,
     "/Table": 12
@@ -192,13 +200,14 @@
     "figures_with_placeholder_alt": 0,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 13,
+    "headings": 12,
     "links": 7,
-    "list_items": 5,
-    "lists": 2,
+    "list_items": 9,
+    "lists": 4,
     "repeated_phrases": 0,
     "tables": 12,
     "tables_without_headers": 0,
+    "untagged_chars": 198,
     "words": 1335,
     "words_added_to_source": 0,
     "words_missing_from_source": 0

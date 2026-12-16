@@ -17,18 +17,30 @@
       "figures": 0,
       "headings": [
         1,
-        1,
         1
       ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "41d47c3bbf",
+      "tag_signature": "840ac96ab8",
+      "untagged_chars": 132,
       "words": 113,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "2": {
+      "figures": 0,
+      "headings": [],
+      "lists": [],
+      "repeated_phrases": 0,
+      "tables": 0,
+      "tag_signature": "e7b6d4d00a",
+      "untagged_chars": 8,
+      "words": 73,
+      "words_added_to_source": 0,
+      "words_missing_from_source": 0
+    },
+    "3": {
       "figures": 0,
       "headings": [
         1
@@ -37,20 +49,7 @@
       "repeated_phrases": 0,
       "tables": 0,
       "tag_signature": "b173cd6e65",
-      "words": 73,
-      "words_added_to_source": 0,
-      "words_missing_from_source": 0
-    },
-    "3": {
-      "figures": 0,
-      "headings": [
-        1,
-        1
-      ],
-      "lists": [],
-      "repeated_phrases": 0,
-      "tables": 0,
-      "tag_signature": "93943785e8",
+      "untagged_chars": 152,
       "words": 130,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -79,7 +78,7 @@
       }
     },
     "ocr": {
-      "seconds": 44.3,
+      "seconds": 6.8,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
@@ -101,8 +100,8 @@
     }
   },
   "tag_counts": {
-    "/H1": 6,
-    "/P": 25
+    "/H1": 3,
+    "/P": 23
   },
   "totals": {
     "empty_pages": 0,
@@ -110,13 +109,14 @@
     "figures_with_placeholder_alt": 0,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 6,
+    "headings": 3,
     "links": 0,
     "list_items": 0,
     "lists": 0,
     "repeated_phrases": 0,
     "tables": 0,
     "tables_without_headers": 0,
+    "untagged_chars": 292,
     "words": 316,
     "words_added_to_source": 0,
     "words_missing_from_source": 0

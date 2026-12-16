@@ -18,19 +18,21 @@
     [
       "FORM REDESIGN",
       "MCHIGAN",
+      "4",
+      "LANSINC",
       "Page 1 of 3",
       "State of Michigan  District Court  Small Claims (SC)",
       "Form DC 84  Mandatory Use ",
       "Small Claims Affidavit",
       "FORM USE: This form is used to start a small claims case and gives important case information. It is completed ",
       "by the plaintiff. For information on small claims, see the Small Claims Overview (Form DC 84info).",
-      "LANSINC",
       "You must go to court. The date and time of your hearing is set by the court and included on the ",
       "Small Claims Notice of Hearing. ",
       "Court Name  ",
       "Court Phone  ",
       "Court Address ",
       "Case Number ",
+      " ",
       "Judge  ",
       "Information About the Parties",
       "A",
@@ -169,12 +171,13 @@
     "/Document": 1,
     "/Figure": 1,
     "/Form": 48,
-    "/H1": 10,
+    "/H1": 9,
     "/L": 5,
     "/LBody": 16,
     "/LI": 16,
     "/Lbl": 16,
     "/Link": 2,
-    "/P": 66
+    "/P": 67,
+    "/Span": 83
   }
 }

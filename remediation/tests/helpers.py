@@ -136,6 +136,47 @@ def make_tagged_pdf(path: Path, pages: list[dict[str, Any]]) -> Path:
     return path
 
 
+def show_text_operators(text: str, y: int = 700) -> str:
+    """Content stream operators that show `text` on its own line.
+
+    Takes: text (str), y (int, height on the page).
+    Returns: str.
+    """
+    return f"BT /F1 12 Tf 72 {y} Td ({text}) Tj ET"
+
+
+def make_content_pdf(path: Path, content: str, *, form: str | None = None) -> Path:
+    """Writes a one-page PDF with exactly this content stream, for marked-content checks.
+    Font /F1 is available, /Named is a property list with an MCID, and `form` is the
+    content of a form XObject drawn with `/Fm1 Do`.
+
+    Takes: path (Path to write), content (str), form (str or None).
+    Returns: Path, the same as `path`.
+    """
+    pdf = pikepdf.new()
+    font = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica
+        )
+    )
+    resources = pikepdf.Dictionary(
+        Font=pikepdf.Dictionary(F1=font),
+        Properties=pikepdf.Dictionary(Named=pikepdf.Dictionary(MCID=0)),
+    )
+    if form is not None:
+        xobject = pdf.make_stream(form.encode())
+        xobject.Type = pikepdf.Name.XObject
+        xobject.Subtype = pikepdf.Name.Form
+        xobject.BBox = pikepdf.Array([0, 0, 612, 792])
+        xobject.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+        resources.XObject = pikepdf.Dictionary(Fm1=xobject)
+    page = pdf.add_blank_page(page_size=(612, 792))
+    page.obj.Resources = resources
+    page.obj.Contents = pdf.make_stream(content.encode())
+    pdf.save(path)
+    return path
+
+
 # Simple, clearly different outlines (1000-unit em) for the outline-matching tests.
 SHAPES: dict[str, list[tuple[int, int]]] = {
     "triangle": [(100, 0), (500, 0), (300, 700)],

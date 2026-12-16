@@ -178,6 +178,7 @@
     ],
     [
       "COUNTY",
+      "STATEOF",
       "COUNTY ADMINISTRATOR",
       "Telephone:  (269) 467-5617",
       "125 Main St.",
@@ -186,7 +187,6 @@
       "BOARD AGENDA REQUEST FORM",
       "PROPOSED FOR BOARD MEETING OF:",
       "FUNDING '(7$,/6 ()XQGLQJ\u00036RXUFH\u000f\u0003%XGJHW\u0003$PRXQW\u000f\u0003*/\u0003\u0006\u000f\u0003HWF\u0011):",
-      "STATEOF",
       "'(6&5,37,21\u00032)\u0003$&7,21\u0012%$&.*5281'\u0003",
       "GROODU\u0003DPRXQW\u000f\u0003SXUSRVH",
       "",
@@ -229,7 +229,8 @@
     "/LBody": 13,
     "/LI": 13,
     "/Lbl": 13,
-    "/P": 71,
+    "/P": 73,
+    "/Span": 26,
     "/TH": 2,
     "/TR": 1,
     "/Table": 1

@@ -17,6 +17,8 @@
   "page_text": [
     [
       "Van Buren DHHS ",
+      " ",
+      " ",
       "                           In House Operating Procedures ",
       "                          (I.H.O.P)  ",
       "MDHHS",
@@ -568,7 +570,8 @@
   "structure_tag_counts": {
     "/Document": 1,
     "/Figure": 3,
-    "/H1": 20,
-    "/P": 106
+    "/H1": 16,
+    "/P": 111,
+    "/Span": 31
   }
 }

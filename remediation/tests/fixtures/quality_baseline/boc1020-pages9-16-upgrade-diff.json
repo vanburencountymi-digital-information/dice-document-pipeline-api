@@ -19,22 +19,21 @@
         1,
         1,
         1,
+        1,
         1
       ],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "76c143fef0",
-      "words": 105,
-      "words_added_to_source": 26,
+      "tag_signature": "3bbbe73e65",
+      "untagged_chars": 23,
+      "words": 102,
+      "words_added_to_source": 23,
       "words_missing_from_source": 22
     },
     "2": {
       "figures": 0,
       "headings": [
-        1,
-        1,
-        1,
         1
       ],
       "lists": [
@@ -42,56 +41,52 @@
       ],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "02014f5128",
+      "tag_signature": "6b520ca9fb",
+      "untagged_chars": 44,
       "words": 346,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "3": {
       "figures": 0,
-      "headings": [
-        1,
-        1
-      ],
+      "headings": [],
       "lists": [
         5,
+        2,
         5
       ],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "3d53f7a12a",
+      "tag_signature": "0a26626473",
+      "untagged_chars": 44,
       "words": 391,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "4": {
       "figures": 0,
-      "headings": [
-        1,
-        1,
-        1
-      ],
+      "headings": [],
       "lists": [
-        3,
+        2,
         5,
         4
       ],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "2aae6f6356",
+      "tag_signature": "8b1050df54",
+      "untagged_chars": 44,
       "words": 196,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "5": {
       "figures": 0,
-      "headings": [
-        1
-      ],
+      "headings": [],
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "76307d6dae",
+      "tag_signature": "ea0a793370",
+      "untagged_chars": 44,
       "words": 61,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -107,9 +102,10 @@
       "lists": [],
       "repeated_phrases": 0,
       "tables": 0,
-      "tag_signature": "de4171c2de",
-      "words": 174,
-      "words_added_to_source": 27,
+      "tag_signature": "c7b63004f3",
+      "untagged_chars": 23,
+      "words": 170,
+      "words_added_to_source": 23,
       "words_missing_from_source": 22
     },
     "7": {
@@ -123,9 +119,10 @@
       "lists": [],
       "repeated_phrases": 0,
       "tables": 1,
-      "tag_signature": "7133e20d0c",
-      "words": 359,
-      "words_added_to_source": 1,
+      "tag_signature": "71ef4f89bc",
+      "untagged_chars": 47,
+      "words": 358,
+      "words_added_to_source": 0,
       "words_missing_from_source": 0
     },
     "8": {
@@ -142,7 +139,8 @@
       ],
       "repeated_phrases": 0,
       "tables": 1,
-      "tag_signature": "6e8ac9bbf0",
+      "tag_signature": "4e4a74bb9a",
+      "untagged_chars": 47,
       "words": 351,
       "words_added_to_source": 0,
       "words_missing_from_source": 0
@@ -150,13 +148,12 @@
   },
   "stages": {
     "font_repair": {
-      "seconds": 0.1,
+      "seconds": 0.2,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
-        "7.2/21": 13,
         "7.2/22": 4,
-        "7.2/34": 521,
+        "7.2/34": 516,
         "7.21.4.1/1": 12
       }
     },
@@ -173,13 +170,12 @@
       }
     },
     "ocr": {
-      "seconds": 210.6,
+      "seconds": 32.3,
       "verapdf": {
         "7.1/10": 1,
         "7.1/8": 1,
-        "7.2/21": 13,
         "7.2/22": 4,
-        "7.2/34": 521,
+        "7.2/34": 516,
         "7.21.4.1/1": 12,
         "7.21.4.2/2": 3,
         "7.21.7/1": 202
@@ -201,15 +197,16 @@
   },
   "tag_counts": {
     "/Figure": 4,
-    "/H1": 27,
-    "/L": 7,
-    "/LBody": 27,
-    "/LI": 27,
-    "/Lbl": 27,
-    "/P": 107,
-    "/TD": 48,
+    "/H1": 19,
+    "/L": 8,
+    "/LBody": 28,
+    "/LI": 28,
+    "/Lbl": 28,
+    "/P": 90,
+    "/Span": 45,
+    "/TD": 43,
     "/TH": 7,
-    "/TR": 16,
+    "/TR": 15,
     "/Table": 2
   },
   "totals": {
@@ -218,15 +215,16 @@
     "figures_with_placeholder_alt": 4,
     "figures_without_alt": 0,
     "heading_level_skips": 0,
-    "headings": 27,
+    "headings": 19,
     "links": 0,
-    "list_items": 27,
-    "lists": 7,
+    "list_items": 28,
+    "lists": 8,
     "repeated_phrases": 0,
     "tables": 2,
     "tables_without_headers": 0,
-    "words": 1983,
-    "words_added_to_source": 54,
+    "untagged_chars": 316,
+    "words": 1975,
+    "words_added_to_source": 46,
     "words_missing_from_source": 44
   },
   "verapdf": {
