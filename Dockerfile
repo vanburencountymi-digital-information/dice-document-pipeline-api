@@ -80,10 +80,11 @@ RUN pip install -r requirements.txt
 
 # opendataloader-pdf 2.6.0 has no tagged-pdf output, so run Accessure's CLI jar (which
 # bundles the same core and takes the same options) in place of the package's jar (ADR 0045).
-# --chmod: a downloaded file is otherwise readable by root only, and the app runs as `app`.
-ADD --chmod=644 --checksum=sha256:627fd2ace92a332c0491b1c4e9e0cd5e25f340950f773968077838919dfe773b \
-    https://github.com/opendataloader-project/opendataloader-pdf-accessure/releases/download/v1.0.1/opendataloader-pdf-accessure-1.0.1-shaded.jar \
-    /usr/local/lib/python3.12/site-packages/opendataloader_pdf/jar/opendataloader-pdf-cli.jar
+# Not `ADD --checksum`: Cloud Build's Docker builder is too old for it.
+RUN jar=/usr/local/lib/python3.12/site-packages/opendataloader_pdf/jar/opendataloader-pdf-cli.jar \
+    && wget -qO "$jar" https://github.com/opendataloader-project/opendataloader-pdf-accessure/releases/download/v1.0.1/opendataloader-pdf-accessure-1.0.1-shaded.jar \
+    && echo "627fd2ace92a332c0491b1c4e9e0cd5e25f340950f773968077838919dfe773b  $jar" | sha256sum -c - \
+    && chmod 644 "$jar"
 
 # Created before the COPY block below (not after) so --chown can reference it: the app
 # user needs to own its own source tree, not just /app/media and /app/remediation/migrations
