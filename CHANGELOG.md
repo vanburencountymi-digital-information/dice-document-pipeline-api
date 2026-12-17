@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.15.1 (2026-12-17)
+
+### Bug Fixes
+
+- Download the Accessure jar without ADD --checksum (DIC-3347)
+  ([#58](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/58),
+  [`18b4928`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/18b4928039c5f29727c68fb45c8a343de7e848c7))
+
+
 ## v5.15.0 (2026-12-16)
 
 ### Features
