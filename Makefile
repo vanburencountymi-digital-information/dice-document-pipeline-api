@@ -12,9 +12,9 @@ build:
 up:
 	docker compose up
 
-# First-time setup: build the image, apply migrations, then start the app.
+# First-time setup: build the image (`migrate` does it), apply migrations, then start the app.
 # `up` blocks in the foreground, so migrate has to happen before it, not after.
-init: build migrate up
+init: migrate up
 
 down:
 	docker compose down
@@ -30,7 +30,9 @@ garage:
 	docker compose pull garage
 	docker compose up -d --force-recreate garage
 
-migrate:
+# Builds first: the image has the code baked in, so a stale image would skip new migrations
+# and new apps without saying so.
+migrate: build
 	docker compose run --rm app python manage.py migrate
 
 # Unlike the other targets, this needs its own volume mount + user override:
