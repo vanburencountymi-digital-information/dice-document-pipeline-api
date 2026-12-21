@@ -29,7 +29,7 @@ from backfill.services.backfill_service import (
     RunResult,
     WorkerBusy,
 )
-from remediation.hybrid_client import HybridServerNotReady, OpenDataLoaderHybridClient
+from remediation.hybrid_client import HybridServerNotReady, ocr_is_enabled, wait_for_ocr
 
 MAX_FAILURES_LISTED = 20
 EXIT_FAILED = 1
@@ -164,18 +164,15 @@ class Command(BaseCommand):
             self.stdout.write(f"  {sequence}: {key}")
 
     def _wait_for_ocr(self) -> None:
-        """Waits for the OCR server as `run_queued_tasks` does (ADR 0023), only when OCR is on.
+        """Waits for the OCR server (ADR 0023), only when OCR is on.
         The service calls it after taking the lock and only when files are left, so a refused
         or empty run never waits, and the first file does not hit a cold OCR server and fail.
         Raises `CommandError` (exit 1) if it never comes up."""
-        if not (settings.RUN_OCR and settings.OPENDATALOADER_HYBRID_URL):
+        if not ocr_is_enabled():
             return
         self.stdout.write("Waiting for the OCR server to be ready...")
         try:
-            OpenDataLoaderHybridClient(settings.OPENDATALOADER_HYBRID_URL).wait_until_ready(
-                timeout=settings.OCR_READY_TIMEOUT_SECONDS,
-                poll_interval=settings.OCR_READY_POLL_SECONDS,
-            )
+            wait_for_ocr()
         except HybridServerNotReady as error:
             raise CommandError(str(error), returncode=EXIT_FAILED) from error
 

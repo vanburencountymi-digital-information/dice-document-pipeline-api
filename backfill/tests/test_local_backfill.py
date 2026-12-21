@@ -74,7 +74,7 @@ def patch_boundaries(test):
     test = patch(f"{COMMAND_MODULE}.BackfillService", autospec=True)(test)
     test = patch(f"{COMMAND_MODULE}.FolderAdapter", autospec=True)(test)
     test = patch(f"{COMMAND_MODULE}.S3Adapter", autospec=True)(test)
-    return patch(f"{COMMAND_MODULE}.OpenDataLoaderHybridClient", autospec=True)(test)
+    return patch(f"{COMMAND_MODULE}.wait_for_ocr", autospec=True)(test)
 
 
 def configure_service(mock_service_cls, **overrides) -> None:
@@ -384,24 +384,23 @@ class LocalBackfillCommandTests(TestCase):
 
     @patch_boundaries
     def test_the_ocr_wait_is_handed_to_the_service_not_done_before_the_run(
-        self, service_cls, _folder, _s3, ocr_cls
+        self, service_cls, _folder, _s3, wait_for_ocr
     ) -> None:
         with override_settings(RUN_OCR=True):
             self.run_and_get_the_before_first_file_function(service_cls)
 
-        ocr_cls.assert_not_called()
+        wait_for_ocr.assert_not_called()
 
     @patch_boundaries
-    def test_when_the_service_calls_it_the_wait_uses_the_ocr_settings_when_ocr_is_on(
-        self, service_cls, _folder, _s3, ocr_cls
+    def test_when_the_service_calls_it_the_wait_runs_when_ocr_is_on(
+        self, service_cls, _folder, _s3, wait_for_ocr
     ) -> None:
         wait = self.run_and_get_the_before_first_file_function(service_cls)
 
         with override_settings(RUN_OCR=True):
             wait()
 
-        ocr_cls.assert_called_once_with("http://localhost:5002")
-        ocr_cls.return_value.wait_until_ready.assert_called_once_with(timeout=600, poll_interval=5)
+        wait_for_ocr.assert_called_once_with()
 
     @parameterized.expand(
         [
@@ -411,23 +410,21 @@ class LocalBackfillCommandTests(TestCase):
     )
     @patch_boundaries
     def test_the_wait_does_nothing_without_ocr(
-        self, _name, settings_override, service_cls, _folder, _s3, ocr_cls
+        self, _name, settings_override, service_cls, _folder, _s3, wait_for_ocr
     ) -> None:
         wait = self.run_and_get_the_before_first_file_function(service_cls)
 
         with override_settings(**settings_override):
             wait()
 
-        ocr_cls.assert_not_called()
+        wait_for_ocr.assert_not_called()
 
     @patch_boundaries
     def test_an_ocr_server_that_never_comes_up_is_exit_code_1(
-        self, service_cls, _folder, _s3, ocr_cls
+        self, service_cls, _folder, _s3, wait_for_ocr
     ) -> None:
         wait = self.run_and_get_the_before_first_file_function(service_cls)
-        ocr_cls.return_value.wait_until_ready.side_effect = HybridServerNotReady(
-            "OCR never started"
-        )
+        wait_for_ocr.side_effect = HybridServerNotReady("OCR never started")
 
         with override_settings(RUN_OCR=True), self.assertRaises(CommandError) as raised:
             wait()
@@ -436,7 +433,7 @@ class LocalBackfillCommandTests(TestCase):
 
     @patch_boundaries
     def test_dry_run_lists_the_files_and_changes_nothing(
-        self, service_cls, _folder, _s3, ocr_cls
+        self, service_cls, _folder, _s3, wait_for_ocr
     ) -> None:
         configure_service(service_cls)
 
@@ -449,7 +446,7 @@ class LocalBackfillCommandTests(TestCase):
         )
         service.load_manifest.assert_not_called()
         service.run.assert_not_called()
-        ocr_cls.assert_not_called()
+        wait_for_ocr.assert_not_called()
         for phrase in ("Dry run", "a.pdf", "b.pdf", "not loaded yet", "10 files"):
             self.assertIn(phrase, output)
 
