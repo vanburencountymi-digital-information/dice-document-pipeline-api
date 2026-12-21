@@ -253,6 +253,77 @@ class LoadManifestTests(BackfillServiceTestCase):
         self.assertIn("different service account", str(caught.exception))
 
 
+class FailedRowsTests(BackfillServiceTestCase):
+    def test_lists_this_manifests_failed_rows_in_sequence_order(self) -> None:
+        for sequence, status in ((3, "failed"), (1, "failed"), (2, "pending")):
+            self.make_row(
+                f"f{sequence}.pdf", sequence=sequence, manifest_sha256=MANIFEST_ID, status=status
+            )
+        self.make_row("other.pdf", sequence=1, manifest_sha256="b" * 64, status="failed")
+
+        rows = self.make_service().failed_rows(MANIFEST_ID)
+
+        self.assertEqual([row.sequence for row in rows], [1, 3])
+
+
+class PreviewTests(BackfillServiceTestCase):
+    """`--dry-run`: what the next run would take, with nothing written."""
+
+    def write_manifest(self, *lines: str) -> Path:
+        path = self.folder / "manifest.csv"
+        path.write_text("".join(f"{line}\n" for line in lines))
+        return path
+
+    def test_a_manifest_not_loaded_yet_previews_its_first_files_and_loads_nothing(self) -> None:
+        path = self.write_manifest("1,a.pdf,,", "2,b.pdf,,", "3,c.pdf,,")
+
+        preview = self.make_service().preview(path, limit=2, include_failed=False)
+
+        self.assertFalse(preview.manifest_already_in_database)
+        self.assertEqual(preview.row_count, 3)
+        self.assertEqual(preview.next_files, [(1, "a.pdf"), (2, "b.pdf")])
+        self.assertEqual(BackfillRow.objects.count(), 0)
+
+    def test_a_manifest_not_loaded_yet_previews_in_sequence_order_like_a_real_run(self) -> None:
+        path = self.write_manifest("5,e.pdf,,", "3,c.pdf,,", "1,a.pdf,,")
+        service = self.make_service()
+
+        before = service.preview(path, limit=2, include_failed=False)
+        service.load_manifest(path, self.account)
+        after = service.preview(path, limit=2, include_failed=False)
+
+        self.assertEqual(before.next_files, [(1, "a.pdf"), (3, "c.pdf")])
+        self.assertEqual(after.next_files, before.next_files)
+
+    def test_a_loaded_manifest_previews_what_is_left(self) -> None:
+        path = self.write_manifest("1,a.pdf,,", "2,b.pdf,,", "3,c.pdf,,")
+        service = self.make_service()
+        loaded = service.load_manifest(path, self.account)
+        BackfillRow.objects.filter(sequence=1).update(status=BackfillRowStatus.FAILED)
+
+        preview = service.preview(path, limit=None, include_failed=False)
+
+        self.assertTrue(preview.manifest_already_in_database)
+        self.assertEqual(preview.manifest_sha256, loaded.manifest_sha256)
+        self.assertEqual(preview.next_files, [(2, "b.pdf"), (3, "c.pdf")])
+
+    def test_the_preview_of_a_loaded_manifest_can_include_failed_rows(self) -> None:
+        path = self.write_manifest("1,a.pdf,,", "2,b.pdf,,")
+        service = self.make_service()
+        service.load_manifest(path, self.account)
+        BackfillRow.objects.filter(sequence=1).update(status=BackfillRowStatus.FAILED)
+
+        preview = service.preview(path, limit=None, include_failed=True)
+
+        self.assertEqual(preview.next_files, [(1, "a.pdf"), (2, "b.pdf")])
+
+    def test_a_bad_manifest_is_refused(self) -> None:
+        path = self.write_manifest("0,a.pdf,,")
+
+        with self.assertRaises(ManifestError):
+            self.make_service().preview(path, limit=None, include_failed=False)
+
+
 class NextRowsTests(BackfillServiceTestCase):
     def test_returns_pending_rows_in_sequence_order_up_to_the_limit(self) -> None:
         for number in (3, 1, 2):

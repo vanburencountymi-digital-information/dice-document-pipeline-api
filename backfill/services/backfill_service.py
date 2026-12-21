@@ -1,4 +1,3 @@
-import enum
 import hashlib
 import logging
 from collections.abc import Callable
@@ -7,14 +6,14 @@ from datetime import datetime
 from pathlib import Path
 
 from django.core.files.uploadedfile import UploadedFile
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
 from accounts.models import ServiceAccount
 from backfill.adapters.base import FileReaderAdapter, FileReadError
 from backfill.lock import BackfillLock
-from backfill.manifest import ManifestError, parse_manifest
+from backfill.manifest import Manifest, ManifestError, parse_manifest
 from backfill.models import BackfillRow, BackfillRowStatus
 from remediation.models import Remediation
 from remediation.services.remediation_service import RemediationService
@@ -30,10 +29,12 @@ NOT_FINISHED_REASON = "The pipeline did not finish this file."
 UNEXPECTED_ERROR_REASON = "Unexpected error ({error_type}). See the log."
 
 
-class StopReason(enum.StrEnum):
-    LIMIT = "limit"  # took `limit` files and more are waiting
-    STOP_AT = "stop_at"  # the stop time passed
-    NOTHING_LEFT = "nothing_left"  # no rows left to try
+class StopReason(models.TextChoices):
+    """Why a run ended. The label is the plain-English text the command prints."""
+
+    LIMIT = "limit", "reached the limit"  # took `limit` files and more are waiting
+    STOP_AT = "stop_at", "the stop time passed"
+    NOTHING_LEFT = "nothing_left", "no files left to try"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,16 @@ class LoadResult:
     manifest_already_in_database: (
         bool  # True if rows for this manifest existed when this load looked
     )
+
+
+@dataclass(frozen=True)
+class PreviewResult:
+    """What a run would do, for `--dry-run`. `next_files` is (sequence, key) in run order."""
+
+    manifest_sha256: str
+    row_count: int
+    manifest_already_in_database: bool
+    next_files: list[tuple[int, str]]
 
 
 @dataclass(frozen=True)
@@ -122,11 +133,7 @@ class BackfillService:
         Raises `ManifestError` if the file is unreadable, invalid, or already loaded for a
         different account.
         """
-        try:
-            data = Path(path).read_bytes()
-        except OSError:
-            raise ManifestError(f"Could not read the manifest file: {path}") from None
-        manifest = parse_manifest(data)
+        manifest = self._read_manifest(path)
 
         with transaction.atomic():
             manifest_already_in_database = BackfillRow.objects.filter(
@@ -159,6 +166,29 @@ class BackfillService:
                 )
         return LoadResult(
             manifest.manifest_sha256, len(manifest.rows), manifest_already_in_database
+        )
+
+    def preview(self, path: Path, *, limit: int | None, include_failed: bool) -> PreviewResult:
+        """Takes: a manifest CSV, how many files at most (None for all) and whether failed rows
+        would be retried. Returns: the files the next run would take. Writes nothing, so it
+        works on a manifest that is not loaded yet. Raises `ManifestError` as `load_manifest`
+        does for an unreadable or invalid file."""
+        manifest = self._read_manifest(path)
+        already_loaded = BackfillRow.objects.filter(
+            manifest_sha256=manifest.manifest_sha256
+        ).exists()
+        if already_loaded:
+            rows = self.next_rows(
+                manifest.manifest_sha256, limit=limit, include_failed=include_failed
+            )
+            next_files = [(row.sequence, row.file_source_key) for row in rows]
+        else:
+            # Sorted because a run goes by `sequence`, and the file need not list them in order.
+            in_order = sorted(manifest.rows, key=lambda row: row.sequence)
+            first = in_order if limit is None else in_order[:limit]
+            next_files = [(row.sequence, row.file_source_key) for row in first]
+        return PreviewResult(
+            manifest.manifest_sha256, len(manifest.rows), already_loaded, next_files
         )
 
     def next_rows(
@@ -269,6 +299,24 @@ class BackfillService:
             ),
         )
         return BackfillSummary(**counts)
+
+    def failed_rows(self, manifest_sha256: str) -> list[BackfillRow]:
+        """Takes: a manifest. Returns: its failed rows in `sequence` order, each with its reason
+        in `error`."""
+        return list(
+            BackfillRow.objects.filter(
+                manifest_sha256=manifest_sha256, status=BackfillRowStatus.FAILED
+            ).order_by("sequence")
+        )
+
+    @staticmethod
+    def _read_manifest(path: Path) -> Manifest:
+        """Takes: a manifest CSV. Returns: it, checked. Raises `ManifestError`."""
+        try:
+            data = path.read_bytes()
+        except OSError:
+            raise ManifestError(f"Could not read the manifest file: {path}") from None
+        return parse_manifest(data)
 
     def _rows_remain_after(
         self, manifest_sha256: str, include_failed: bool, taken: list[BackfillRow]
