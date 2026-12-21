@@ -1,3 +1,5 @@
+from django.db import connection
+
 # Keys no reader may ever follow out of its folder or bucket, or read as two names for one file.
 HOSTILE_KEYS = [
     ("parent_segments", "../../etc/passwd"),
@@ -10,4 +12,27 @@ HOSTILE_KEYS = [
     ("empty_segment", "uploads//a.pdf"),
     ("dot_segment", "./uploads/a.pdf"),
     ("trailing_slash", "uploads/"),
+    ("newline", "uploads/a\nb.pdf"),
+    ("carriage_return", "uploads/a\rb.pdf"),
+    ("tab", "uploads/a\tb.pdf"),
+    ("bell", "uploads/a\x07b.pdf"),
+    ("delete_character", "uploads/a\x7fb.pdf"),
 ]
+
+
+def advisory_lock_holder_pid() -> int | None:
+    """The database session that holds the backfill advisory lock, or None. Asked from the
+    default connection, which is never the holder."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> %s",
+            [connection.connection.info.backend_pid],
+        )
+        row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def database_session_count() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
+        return cursor.fetchone()[0]

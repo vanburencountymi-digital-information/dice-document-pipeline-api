@@ -85,6 +85,11 @@ class Remediation(models.Model):
         return f"{self.service_account}: {self.source_pdf_uri} ({self.status})"
 
     @property
+    def is_finished(self) -> bool:
+        """True once the pipeline is done with this job, whatever the outcome (ADR 0024)."""
+        return self.status in FINISHED_STATUSES
+
+    @property
     def processing_seconds(self) -> float | None:
         if self.started_at and self.completed_at:
             return (self.completed_at - self.started_at).total_seconds()

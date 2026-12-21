@@ -26,12 +26,12 @@ class BackfillRowTests(TestCase):
         first = BackfillRowFactory(sequence=1)
 
         with self.assertRaises(IntegrityError), transaction.atomic():
-            BackfillRowFactory(sequence=1, manifest_id=first.manifest_id)
+            BackfillRowFactory(sequence=1, manifest_sha256=first.manifest_sha256)
 
     def test_two_manifests_can_both_use_sequence_1(self) -> None:
-        BackfillRowFactory(sequence=1, manifest_id="a" * SHA256_HEX_LENGTH)
+        BackfillRowFactory(sequence=1, manifest_sha256="a" * SHA256_HEX_LENGTH)
 
-        BackfillRowFactory(sequence=1, manifest_id="b" * SHA256_HEX_LENGTH)
+        BackfillRowFactory(sequence=1, manifest_sha256="b" * SHA256_HEX_LENGTH)
 
         self.assertEqual(BackfillRow.objects.count(), 2)
 
@@ -80,7 +80,7 @@ class StoredLengthTests(SimpleTestCase):
                 "sha256 hex digests",
                 SHA256_HEX_LENGTH,
                 [
-                    (BackfillRow, "manifest_id"),
+                    (BackfillRow, "manifest_sha256"),
                     (BackfillRow, "content_hash"),
                     (Remediation, "content_hash"),
                 ],

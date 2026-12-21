@@ -17,13 +17,13 @@ class BackfillRow(models.Model):
     run takes the next not-done rows in `sequence` order, so a restart picks up where the last
     run stopped.
 
-    `manifest_id` is the SHA-256 of the manifest file, so a changed file is a new manifest and
+    `manifest_sha256` is the SHA-256 of the manifest file, so a changed file is a new manifest and
     never mixes into an old one's rows. `DONE` means the file has a finished `Remediation`
     (including a `NONCOMPLIANT` or `ERROR` one: that is a result, not a failure to run);
     `FAILED` means the file could not be read or processed at all.
     """
 
-    manifest_id = models.CharField(max_length=SHA256_HEX_LENGTH)
+    manifest_sha256 = models.CharField(max_length=SHA256_HEX_LENGTH)
     service_account = models.ForeignKey(
         "accounts.ServiceAccount", on_delete=models.PROTECT, related_name="backfill_rows"
     )
@@ -48,14 +48,14 @@ class BackfillRow(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["manifest_id", "sequence"]
+        ordering = ["manifest_sha256", "sequence"]
         indexes = [
             # For picking a manifest's next not-done rows in order.
-            models.Index(fields=["manifest_id", "status", "sequence"]),
+            models.Index(fields=["manifest_sha256", "status", "sequence"]),
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=["manifest_id", "sequence"], name="one_backfill_row_per_sequence"
+                fields=["manifest_sha256", "sequence"], name="one_backfill_row_per_sequence"
             ),
             # A `DONE` row is skipped by every later run, so one with no result would never be
             # processed and nothing would show it was missing.
@@ -67,4 +67,6 @@ class BackfillRow(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.manifest_id[:8]} #{self.sequence}: {self.file_source_key} ({self.status})"
+        return (
+            f"{self.manifest_sha256[:8]} #{self.sequence}: {self.file_source_key} ({self.status})"
+        )

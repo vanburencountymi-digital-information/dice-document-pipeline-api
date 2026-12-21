@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
+from parameterized import parameterized
 
-from remediation.models import PipelineConfig
+from remediation.models import PipelineConfig, Remediation
 from remediation.tests.factories import PipelineConfigFactory, RemediationFactory
 
 
@@ -28,3 +29,14 @@ class PipelineConfigTests(TestCase):
 
         self.assertEqual(PipelineConfig.objects.count(), 1)
         self.assertEqual(PipelineConfig.objects.get().retry_floor_version, "2.0.0")
+
+
+class RemediationIsFinishedTests(SimpleTestCase):
+    @parameterized.expand(
+        [
+            (status, status in Remediation.FINISHED_STATUSES)
+            for status in Remediation.JobStatus.values
+        ]
+    )
+    def test_only_a_finished_status_counts(self, status: str, expected: bool) -> None:
+        self.assertIs(Remediation(status=status).is_finished, expected)
