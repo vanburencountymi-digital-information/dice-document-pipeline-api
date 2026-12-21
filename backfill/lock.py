@@ -5,6 +5,8 @@ from typing import Self
 from django.db import connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 
+# The ASCII bytes of "localbkf": an arbitrary id for this one lock. Do not change it while a
+# run could be live, or the old and new runs would hold different locks and could overlap.
 POSTGRES_BACKFILL_LOCK_KEY = 0x6C6F63616C626B66
 
 

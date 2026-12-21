@@ -295,6 +295,19 @@ class PreviewTests(BackfillServiceTestCase):
         self.assertEqual(before.next_files, [(1, "a.pdf"), (3, "c.pdf")])
         self.assertEqual(after.next_files, before.next_files)
 
+    def test_the_preview_of_an_unloaded_manifest_lists_what_the_real_run_then_takes(self) -> None:
+        for number in (4, 2, 3, 1):
+            self.write_pdf(f"f{number}.pdf", f"%PDF-1.4 file {number}".encode())
+        path = self.write_manifest("4,f4.pdf,,", "2,f2.pdf,,", "3,f3.pdf,,", "1,f1.pdf,,")
+        service = self.make_service()
+
+        preview = service.preview(path, limit=3, include_failed=False)
+        loaded = service.load_manifest(path, self.account)
+        service.run(loaded.manifest_sha256, limit=3)
+
+        done = BackfillRow.objects.filter(status=BackfillRowStatus.DONE).order_by("sequence")
+        self.assertEqual(preview.next_files, [(row.sequence, row.file_source_key) for row in done])
+
     def test_a_loaded_manifest_previews_what_is_left(self) -> None:
         path = self.write_manifest("1,a.pdf,,", "2,b.pdf,,", "3,c.pdf,,")
         service = self.make_service()
@@ -587,12 +600,12 @@ class MarkTests(BackfillServiceTestCase):
         row = self.make_row()
         remediation = self.finished_remediation()
 
-        self.make_service().mark_done(row, remediation, content_hash="c" * 64)
+        self.make_service().mark_done(row, remediation)
 
         row.refresh_from_db()
         self.assertEqual(
             (row.status, row.remediation, row.content_hash, row.error),
-            (BackfillRowStatus.DONE, remediation, "c" * 64, ""),
+            (BackfillRowStatus.DONE, remediation, remediation.content_hash, ""),
         )
 
     @parameterized.expand(
@@ -609,7 +622,7 @@ class MarkTests(BackfillServiceTestCase):
         remediation = self.finished_remediation(account, status)
 
         with self.assertRaises(ValueError):
-            self.make_service().mark_done(row, remediation, content_hash="c" * 64)
+            self.make_service().mark_done(row, remediation)
 
         row.refresh_from_db()
         self.assertEqual(row.status, BackfillRowStatus.PENDING)
@@ -772,6 +785,64 @@ class RunTests(BackfillServiceTestCase):
 
         self.runner.assert_not_called()
         self.assertEqual(set(self.statuses().values()), {BackfillRowStatus.PENDING})
+
+    def test_before_first_file_runs_once_with_the_lock_held_and_before_any_file(self) -> None:
+        self.make_rows(2)
+        seen: list[object] = []
+
+        def before_first_file() -> None:
+            seen.append((advisory_lock_holder_pid(), self.runner.call_count))
+
+        self.make_service().run(MANIFEST_ID, limit=None, before_first_file=before_first_file)
+
+        self.assertEqual(len(seen), 1)
+        lock_holder, files_run_so_far = seen[0]
+        self.assertIsNotNone(lock_holder)
+        self.assertEqual(files_run_so_far, 0)
+
+    def test_before_first_file_is_not_called_when_there_is_nothing_to_do(self) -> None:
+        before_first_file = MagicMock()
+
+        self.make_service().run(MANIFEST_ID, limit=None, before_first_file=before_first_file)
+
+        before_first_file.assert_not_called()
+
+    def test_a_refused_run_never_calls_before_first_file(self) -> None:
+        self.make_rows(2)
+        before_first_file = MagicMock()
+
+        with BackfillLock(), self.assertRaises(BackfillLocked):
+            self.make_service().run(MANIFEST_ID, limit=None, before_first_file=before_first_file)
+
+        before_first_file.assert_not_called()
+
+    def test_a_busy_worker_never_calls_before_first_file(self) -> None:
+        self.make_rows(2)
+        queue = create_autospec(TaskQueueService, instance=True)
+        queue.has_ready_tasks.return_value = True
+        service = BackfillService(
+            FolderAdapter(self.folder), run_pipeline=self.runner, task_queue=queue
+        )
+        before_first_file = MagicMock()
+
+        with self.assertRaises(WorkerBusy):
+            service.run(MANIFEST_ID, limit=None, before_first_file=before_first_file)
+
+        before_first_file.assert_not_called()
+
+    def test_if_before_first_file_raises_nothing_runs_and_the_lock_is_released(self) -> None:
+        self.make_rows(2)
+
+        with self.assertRaisesMessage(RuntimeError, "OCR is down"):
+            self.make_service().run(
+                MANIFEST_ID,
+                limit=None,
+                before_first_file=MagicMock(side_effect=RuntimeError("OCR is down")),
+            )
+
+        self.runner.assert_not_called()
+        self.assertEqual(set(self.statuses().values()), {BackfillRowStatus.PENDING})
+        self.assertIsNone(advisory_lock_holder_pid())
 
     def test_the_lock_is_free_again_after_a_run(self) -> None:
         self.make_rows(1)

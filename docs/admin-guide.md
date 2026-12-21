@@ -55,7 +55,9 @@ Sends old PDFs through the pipeline on one computer, a batch at a time. It reads
 4. To read from a bucket, set `BACKFILL_S3_BUCKET_NAME`, `BACKFILL_S3_ENDPOINT_URL`, `BACKFILL_S3_ACCESS_KEY` and `BACKFILL_S3_SECRET_KEY` in the environment (a read-only key). To read from a folder, use `--folder`.
 5. Set `BACKFILL_TIME_ZONE` (e.g. `America/Detroit`) if you use `--stop-at`. Otherwise "06:30" means 06:30 UTC.
 
-**The manifest:** no header row, four columns: `sequence,key,external_id,content_hash`. The last two may be empty. The file is checked whole; one bad row rejects it. Don't edit it after the first run: a changed file counts as a new manifest.
+**Limits:** the account's own limits (see above) do not apply to this command. It sends files one at a time, in order.
+
+**The manifest:** no header row, four columns: `sequence,key,external_id,content_hash`. The last two may be empty. The file is checked whole; one bad row rejects it. Don't edit it after the first run, and don't re-save it in Excel: any change to the file's bytes counts as a new manifest, and its files would be counted twice.
 
 **Run it**
 

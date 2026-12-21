@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
+from django.utils.translation import ngettext
 
 from accounts.models import ServiceAccount
 from backfill.adapters.base import FileReaderAdapter
@@ -33,6 +34,11 @@ from remediation.hybrid_client import HybridServerNotReady, OpenDataLoaderHybrid
 MAX_FAILURES_LISTED = 20
 EXIT_FAILED = 1
 EXIT_BUSY = 2
+
+
+def _count_label(count: int) -> str:
+    """Takes: a number. Returns: "1 file" or "N files"."""
+    return ngettext("%(count)d file", "%(count)d files", count) % {"count": count}
 
 
 def resolve_stop_at(text: str, now: datetime, zone: tzinfo) -> datetime:
@@ -119,24 +125,26 @@ class Command(BaseCommand):
         code 1 if any file failed in this run."""
         loaded = service.load_manifest(manifest, account)
         if loaded.manifest_already_in_database:
-            self.stdout.write(f"Manifest already loaded ({loaded.row_count} files). Carrying on.")
+            self.stdout.write(
+                f"Manifest already loaded ({_count_label(loaded.row_count)}). Carrying on."
+            )
         else:
-            self.stdout.write(f"Manifest loaded: {loaded.row_count} files.")
+            self.stdout.write(f"Manifest loaded: {_count_label(loaded.row_count)}.")
         if stop_at is not None:
             self.stdout.write(f"Will not start a new file after {stop_at:%Y-%m-%d %H:%M %Z}.")
 
-        before = service.summary(loaded.manifest_sha256)
-        if before.left or (include_failed and before.failed):
-            self._wait_for_ocr()
-
         result = service.run(
-            loaded.manifest_sha256, limit=limit, stop_at=stop_at, include_failed=include_failed
+            loaded.manifest_sha256,
+            limit=limit,
+            stop_at=stop_at,
+            include_failed=include_failed,
+            before_first_file=self._wait_for_ocr,
         )
         self._print_summary(result, service.summary(loaded.manifest_sha256))
         self._print_failures(service.failed_rows(loaded.manifest_sha256))
         if result.failed:
             raise CommandError(
-                f"{result.failed} file(s) failed in this run (listed above). "
+                f"{_count_label(result.failed)} failed in this run (listed above). "
                 "Fix the cause, then run again with --retry-failed.",
                 returncode=EXIT_FAILED,
             )
@@ -149,16 +157,17 @@ class Command(BaseCommand):
         preview = service.preview(manifest, limit=limit, include_failed=include_failed)
         loaded_text = "already loaded" if preview.manifest_already_in_database else "not loaded yet"
         self.stdout.write(
-            f"Dry run: nothing was changed. The manifest has {preview.row_count} files ({loaded_text})."
+            f"Dry run: nothing was changed. The manifest has {_count_label(preview.row_count)} ({loaded_text})."
         )
-        self.stdout.write(f"The next run would take {len(preview.next_files)} files:")
+        self.stdout.write(f"The next run would take {_count_label(len(preview.next_files))}:")
         for sequence, key in preview.next_files:
             self.stdout.write(f"  {sequence}: {key}")
 
     def _wait_for_ocr(self) -> None:
         """Waits for the OCR server as `run_queued_tasks` does (ADR 0023), only when OCR is on.
-        Called before the run, and only when files are left, so the first file does not hit a
-        cold OCR server and fail. Raises `CommandError` (exit 1) if it never comes up."""
+        The service calls it after taking the lock and only when files are left, so a refused
+        or empty run never waits, and the first file does not hit a cold OCR server and fail.
+        Raises `CommandError` (exit 1) if it never comes up."""
         if not (settings.RUN_OCR and settings.OPENDATALOADER_HYBRID_URL):
             return
         self.stdout.write("Waiting for the OCR server to be ready...")
@@ -174,7 +183,7 @@ class Command(BaseCommand):
         """Takes: this run's result and the manifest's totals. Prints them in plain English."""
         write = self.stdout.write
         write(
-            f"This run: {result.processed} files processed ({result.done} done, {result.failed} failed)."
+            f"This run: {_count_label(result.processed)} processed ({result.done} done, {result.failed} failed)."
         )
         write(f"It stopped because: {result.stopped_because.label}.")
         write(f"Overall: {summary.done} done, {summary.failed} failed, {summary.left} left.")

@@ -35,7 +35,9 @@ class BackfillRow(models.Model):
     external_attachment_id = models.CharField(
         max_length=EXTERNAL_ATTACHMENT_ID_MAX_LENGTH, blank=True
     )
-    # Filled when the file is read. DIC-3170 compares it with the hash WordPress sends.
+    # From the manifest (may be empty): if given, the file must match it before anything is
+    # stored. When the row is done it holds the finished job's hash, which DIC-3170 compares
+    # with the hash WordPress sends.
     content_hash = models.CharField(max_length=SHA256_HEX_LENGTH, blank=True)
     status = models.CharField(
         max_length=20, choices=BackfillRowStatus.choices, default=BackfillRowStatus.PENDING

@@ -37,6 +37,8 @@ class ManifestRowSerializer(serializers.ModelSerializer[BackfillRow]):
         }
 
     def validate_file_source_key(self, key: str) -> str:
+        """Takes: a manifest key. Returns: it unchanged. Raises `ValidationError` if it is
+        unsafe, not a `.pdf`, or its file name is too long to store."""
         try:
             FileReaderAdapter.reject_unsafe_key(key)
         except FileReadError:
@@ -50,6 +52,8 @@ class ManifestRowSerializer(serializers.ModelSerializer[BackfillRow]):
         return key
 
     def validate_content_hash(self, content_hash: str) -> str:
+        """Takes: a hash or empty. Returns: it in lowercase, so comparing with a computed hash
+        works whatever case the manifest used. Raises `ValidationError` if it is not a SHA-256."""
         if content_hash and not SHA256_HEX.fullmatch(content_hash):
             raise serializers.ValidationError(
                 f"Must be {SHA256_HEX_LENGTH} hexadecimal characters (a SHA-256), or empty."

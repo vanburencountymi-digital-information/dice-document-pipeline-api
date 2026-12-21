@@ -17,6 +17,8 @@ HOSTILE_KEYS = [
     ("tab", "uploads/a\tb.pdf"),
     ("bell", "uploads/a\x07b.pdf"),
     ("delete_character", "uploads/a\x7fb.pdf"),
+    ("c1_next_line", "uploads/a\x85b.pdf"),
+    ("unicode_line_separator", "uploads/a\u2028b.pdf"),
 ]
 
 

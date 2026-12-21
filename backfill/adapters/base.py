@@ -1,3 +1,4 @@
+import unicodedata
 from abc import abstractmethod
 from pathlib import PurePosixPath
 from typing import BinaryIO
@@ -5,6 +6,10 @@ from typing import BinaryIO
 from remediation.adapters.base import Adapter, AdapterError
 
 INVALID_KEY_REASON = "Invalid key."
+# Unicode categories refused in a key: control characters (C0, DEL and C1) and the line and
+# paragraph separators (U+2028, U+2029). Not `str.isprintable`, which would also refuse
+# ordinary spaces such as a non-breaking space that real file names can contain.
+_CONTROL_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
 # What `FileReaderAdapter.reject_unsafe_key` refuses, in words, for messages to the operator.
 UNSAFE_KEY_HELP = (
     "a relative path, not empty, with no '..', '.' or empty part (a//b), no leading '/', "
@@ -47,7 +52,7 @@ class FileReaderAdapter(Adapter):
             not key
             or key.startswith("/")
             or "\\" in key
-            or any(ord(char) < 32 or ord(char) == 127 for char in key)
+            or any(unicodedata.category(char) in _CONTROL_CATEGORIES for char in key)
             or {"", ".", ".."} & set(key.split("/"))
         ):
             raise FileReadError(INVALID_KEY_REASON)

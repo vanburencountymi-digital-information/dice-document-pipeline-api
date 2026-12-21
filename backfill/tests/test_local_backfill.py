@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ImproperlyConfigured
@@ -176,7 +176,11 @@ class LocalBackfillCommandTests(TestCase):
         service = service_cls.return_value
         service.load_manifest.assert_called_once_with(Path("/manifests/m.csv"), self.account)
         service.run.assert_called_once_with(
-            MANIFEST_SHA, limit=5, stop_at=None, include_failed=True
+            MANIFEST_SHA,
+            limit=5,
+            stop_at=None,
+            include_failed=True,
+            before_first_file=ANY,
         )
 
     @patch_boundaries
@@ -188,7 +192,11 @@ class LocalBackfillCommandTests(TestCase):
         self.run_command()
 
         service_cls.return_value.run.assert_called_once_with(
-            MANIFEST_SHA, limit=None, stop_at=None, include_failed=False
+            MANIFEST_SHA,
+            limit=None,
+            stop_at=None,
+            include_failed=False,
+            before_first_file=ANY,
         )
 
     @patch_boundaries
@@ -291,6 +299,19 @@ class LocalBackfillCommandTests(TestCase):
         self.assertNotIn("21: f21.pdf", output)
         self.assertIn("and 5 more", output)
 
+    @parameterized.expand(
+        [(1, "1 file processed"), (2, "2 files processed"), (0, "0 files processed")]
+    )
+    @patch_boundaries
+    def test_counts_use_the_singular_for_one_file(
+        self, count, phrase, service_cls, *_boundaries
+    ) -> None:
+        configure_service(
+            service_cls, run={"return_value": RunResult(count, count, 0, StopReason.LIMIT)}
+        )
+
+        self.assertIn(phrase, self.run_command())
+
     @patch_boundaries
     def test_it_says_when_the_manifest_was_already_loaded(self, service_cls, *_boundaries) -> None:
         configure_service(
@@ -354,79 +375,64 @@ class LocalBackfillCommandTests(TestCase):
         self.assertIn("Row 3", str(raised.exception))
         service_cls.return_value.run.assert_not_called()
 
+    def run_and_get_the_before_first_file_function(self, service_cls):
+        """Runs the command against the mocked service and returns what it passed as
+        `before_first_file`, so a test can call it as the real service would."""
+        configure_service(service_cls)
+        self.run_command()
+        return service_cls.return_value.run.call_args.kwargs["before_first_file"]
+
     @patch_boundaries
-    def test_waits_once_for_ocr_before_the_run_when_ocr_is_on(
+    def test_the_ocr_wait_is_handed_to_the_service_not_done_before_the_run(
         self, service_cls, _folder, _s3, ocr_cls
     ) -> None:
-        configure_service(service_cls)
-        calls = []
-        ocr_cls.return_value.wait_until_ready.side_effect = lambda **kw: calls.append("wait")
-        service_cls.return_value.run.side_effect = lambda *a, **kw: (
-            calls.append("run") or RunResult(5, 5, 0, StopReason.LIMIT)
-        )
+        with override_settings(RUN_OCR=True):
+            self.run_and_get_the_before_first_file_function(service_cls)
+
+        ocr_cls.assert_not_called()
+
+    @patch_boundaries
+    def test_when_the_service_calls_it_the_wait_uses_the_ocr_settings_when_ocr_is_on(
+        self, service_cls, _folder, _s3, ocr_cls
+    ) -> None:
+        wait = self.run_and_get_the_before_first_file_function(service_cls)
 
         with override_settings(RUN_OCR=True):
-            self.run_command()
+            wait()
 
         ocr_cls.assert_called_once_with("http://localhost:5002")
         ocr_cls.return_value.wait_until_ready.assert_called_once_with(timeout=600, poll_interval=5)
-        self.assertEqual(calls, ["wait", "run"])
 
+    @parameterized.expand(
+        [
+            ("ocr_off", {"RUN_OCR": False}),
+            ("no_server_url", {"RUN_OCR": True, "OPENDATALOADER_HYBRID_URL": ""}),
+        ]
+    )
     @patch_boundaries
-    def test_does_not_wait_for_ocr_when_it_is_off(self, service_cls, _folder, _s3, ocr_cls) -> None:
-        configure_service(service_cls)
+    def test_the_wait_does_nothing_without_ocr(
+        self, _name, settings_override, service_cls, _folder, _s3, ocr_cls
+    ) -> None:
+        wait = self.run_and_get_the_before_first_file_function(service_cls)
 
-        self.run_command()
+        with override_settings(**settings_override):
+            wait()
 
         ocr_cls.assert_not_called()
 
     @patch_boundaries
-    def test_does_not_wait_for_ocr_when_nothing_is_left_to_do(
+    def test_an_ocr_server_that_never_comes_up_is_exit_code_1(
         self, service_cls, _folder, _s3, ocr_cls
     ) -> None:
-        configure_service(
-            service_cls,
-            summary={
-                "return_value": BackfillSummary(
-                    left=0, done=10, failed=0, noncompliant=0, errored=0
-                )
-            },
-            run={"return_value": RunResult(0, 0, 0, StopReason.NOTHING_LEFT)},
-        )
-
-        with override_settings(RUN_OCR=True):
-            self.run_command()
-
-        ocr_cls.assert_not_called()
-
-    @patch_boundaries
-    def test_failed_rows_count_as_work_for_the_ocr_wait_only_with_retry_failed(
-        self, service_cls, _folder, _s3, ocr_cls
-    ) -> None:
-        only_failed = BackfillSummary(left=0, done=8, failed=2, noncompliant=0, errored=0)
-        configure_service(service_cls, summary={"return_value": only_failed})
-
-        with override_settings(RUN_OCR=True):
-            self.run_command()
-            ocr_cls.assert_not_called()
-            self.run_command("--retry-failed")
-
-        ocr_cls.return_value.wait_until_ready.assert_called_once()
-
-    @patch_boundaries
-    def test_an_ocr_server_that_never_comes_up_is_exit_code_1_and_nothing_runs(
-        self, service_cls, _folder, _s3, ocr_cls
-    ) -> None:
-        configure_service(service_cls)
+        wait = self.run_and_get_the_before_first_file_function(service_cls)
         ocr_cls.return_value.wait_until_ready.side_effect = HybridServerNotReady(
             "OCR never started"
         )
 
         with override_settings(RUN_OCR=True), self.assertRaises(CommandError) as raised:
-            self.run_command()
+            wait()
 
         self.assertEqual(raised.exception.returncode, 1)
-        service_cls.return_value.run.assert_not_called()
 
     @patch_boundaries
     def test_dry_run_lists_the_files_and_changes_nothing(

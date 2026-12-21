@@ -25,6 +25,8 @@ class ManifestRow:
 
 @dataclass(frozen=True)
 class Manifest:
+    """A checked manifest: the file's own SHA-256 (its identity) and its rows in file order."""
+
     manifest_sha256: str
     rows: tuple[ManifestRow, ...]
 
@@ -59,12 +61,12 @@ def parse_manifest(data: bytes) -> Manifest:
             for column, value in values.items():
                 if value == "":  # blank ids (zip and bucket manifests) may repeat
                     continue
-                where = (column, value)
-                if where in first_row_by_column_and_value:
-                    earlier = first_row_by_column_and_value[where]
+                column_and_value = (column, value)
+                if column_and_value in first_row_by_column_and_value:
+                    earlier = first_row_by_column_and_value[column_and_value]
                     row_problems.append(f"{column}: {value!r} is already on row {earlier}.")
                 else:
-                    first_row_by_column_and_value[where] = line
+                    first_row_by_column_and_value[column_and_value] = line
         problems.extend(f"Row {line}: {problem}" for problem in row_problems)
         if row is not None and not row_problems:
             rows.append(row)

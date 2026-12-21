@@ -39,11 +39,12 @@ class StopReason(models.TextChoices):
 
 @dataclass(frozen=True)
 class LoadResult:
+    """What `load_manifest` returns. `manifest_already_in_database` is a snapshot taken when
+    the load looked: True if rows for this manifest already existed."""
+
     manifest_sha256: str
     row_count: int
-    manifest_already_in_database: (
-        bool  # True if rows for this manifest existed when this load looked
-    )
+    manifest_already_in_database: bool
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,8 @@ class PreviewResult:
 
 @dataclass(frozen=True)
 class RunResult:
+    """What one `run` did: files attempted, how many ended done or failed, and why it stopped."""
+
     processed: int
     done: int
     failed: int
@@ -136,9 +139,7 @@ class BackfillService:
         manifest = self._read_manifest(path)
 
         with transaction.atomic():
-            manifest_already_in_database = BackfillRow.objects.filter(
-                manifest_sha256=manifest.manifest_sha256
-            ).exists()
+            manifest_already_in_database = self._is_loaded(manifest.manifest_sha256)
             if not manifest_already_in_database:
                 # `ignore_conflicts` so a second load racing this one inserts nothing instead
                 # of failing: the unique constraint on (manifest, sequence) stops duplicates.
@@ -174,9 +175,7 @@ class BackfillService:
         works on a manifest that is not loaded yet. Raises `ManifestError` as `load_manifest`
         does for an unreadable or invalid file."""
         manifest = self._read_manifest(path)
-        already_loaded = BackfillRow.objects.filter(
-            manifest_sha256=manifest.manifest_sha256
-        ).exists()
+        already_loaded = self._is_loaded(manifest.manifest_sha256)
         if already_loaded:
             rows = self.next_rows(
                 manifest.manifest_sha256, limit=limit, include_failed=include_failed
@@ -199,29 +198,30 @@ class BackfillService:
         rows = self._rows_to_try(manifest_sha256, include_failed).select_related("service_account")
         return list(rows if limit is None else rows[:limit])
 
-    def process_row(self, row: BackfillRow) -> str:
+    def process_row(self, row: BackfillRow) -> BackfillRowStatus:
         """Takes: a row. Reads its file, submits it through the normal pipeline, runs it to
         the end and records the outcome on the row. Returns: the status it gave the row
         (`DONE` or `FAILED`). Never raises for a problem with one file:
         that row is marked failed and the caller carries on. Ctrl-C is not caught: the row
         stays as it was, and the next run finishes the job that was left running."""
         try:
-            remediation, content_hash = self._submit(row)
+            remediation = self._submit(row)
             if not remediation.is_finished:
                 self._run_pipeline(str(remediation.pk))
                 remediation.refresh_from_db()
             if not remediation.is_finished:
                 raise _RowFailed(NOT_FINISHED_REASON)
-            self.mark_done(row, remediation, content_hash=content_hash)
+            self.mark_done(row, remediation)
         except (FileReadError, _RowFailed) as error:
             self.mark_failed(row, str(error))
         except Exception as error:
             LOGGER.exception("backfill row %s (%s) failed", row.pk, row.file_source_key)
             self.mark_failed(row, UNEXPECTED_ERROR_REASON.format(error_type=type(error).__name__))
-        return row.status
+        return BackfillRowStatus(row.status)
 
-    def mark_done(self, row: BackfillRow, remediation: Remediation, *, content_hash: str) -> None:
-        """Takes: a row and its finished result. The only place a row becomes done.
+    def mark_done(self, row: BackfillRow, remediation: Remediation) -> None:
+        """Takes: a row and its finished result. The only place a row becomes done. The row
+        records the result's own `content_hash`, so the two cannot disagree.
 
         Status and result are written in one save, which the database also requires (a done
         row must have a result). Raises `ValueError` if the result is unfinished or belongs to
@@ -232,7 +232,7 @@ class BackfillService:
             raise ValueError(f"Remediation {remediation.pk} belongs to another service account.")
         row.status = BackfillRowStatus.DONE
         row.remediation = remediation
-        row.content_hash = content_hash
+        row.content_hash = remediation.content_hash
         row.error = ""
         row.save(update_fields=["status", "remediation", "content_hash", "error", "updated_at"])
 
@@ -249,16 +249,24 @@ class BackfillService:
         limit: int | None,
         stop_at: datetime | None = None,
         include_failed: bool = False,
+        before_first_file: Callable[[], None] | None = None,
     ) -> RunResult:
-        """Takes: a manifest, how many files at most (None for all), when to stop and whether
-        to retry failed rows. Returns: how the run went.
+        """Takes: a manifest, how many files at most (None for all), when to stop, whether
+        to retry failed rows, and optionally a function to call once before the first file
+        (the command waits for the OCR server there). Returns: how the run went.
+
+        `before_first_file` is called only once this run has the lock, the queue is clear and
+        there are files to do, so a refused run or an empty one never waits for anything. If it
+        raises, nothing is processed and the lock is released.
 
         Only one run can go at a time: raises `BackfillLocked` if another holds the lock.
         Raises `WorkerBusy` if the task queue has work waiting, before anything is touched.
         The stop time is checked before each file, never during one, so a file that has
         started always finishes. Raises `BackfillLockLost` if the lock session ends, checked
-        between files: a lock lost during a file is noticed only after it, which is harmless
-        because the content-hash dedupe stops a second run from making a second job.
+        between files: a lock lost during a file is noticed only after it. The content-hash dedupe
+        means a second run never makes a second job, but if it reaches a job this run is still
+        working on, both could run that job. The window is small (the lock has to be lost
+        during a file) and the result is repeated work, not wrong data.
         """
         done = failed = 0
         stopped = StopReason.NOTHING_LEFT
@@ -267,6 +275,8 @@ class BackfillService:
                 raise WorkerBusy
             # Rows are chosen under the lock, so a second run cannot pick the same ones.
             rows = self.next_rows(manifest_sha256, limit=limit, include_failed=include_failed)
+            if rows and before_first_file is not None:
+                before_first_file()
             for row in rows:
                 if stop_at is not None and self._now() >= stop_at:
                     stopped = StopReason.STOP_AT
@@ -310,6 +320,11 @@ class BackfillService:
         )
 
     @staticmethod
+    def _is_loaded(manifest_sha256: str) -> bool:
+        """Takes: a manifest. Returns: whether any of its rows are in the database."""
+        return BackfillRow.objects.filter(manifest_sha256=manifest_sha256).exists()
+
+    @staticmethod
     def _read_manifest(path: Path) -> Manifest:
         """Takes: a manifest CSV. Returns: it, checked. Raises `ManifestError`."""
         try:
@@ -331,6 +346,9 @@ class BackfillService:
         return later.exists()
 
     def _rows_to_try(self, manifest_sha256: str, include_failed: bool) -> QuerySet[BackfillRow]:
+        """Takes: a manifest and whether failed rows count. Returns: the rows a run may take,
+        in `sequence` order. `preview` repeats the ordering in memory for a manifest that is not
+        loaded yet; a test keeps the two in step."""
         statuses = [BackfillRowStatus.PENDING]
         if include_failed:
             statuses.append(BackfillRowStatus.FAILED)
@@ -338,9 +356,9 @@ class BackfillService:
             manifest_sha256=manifest_sha256, status__in=statuses
         ).order_by("sequence")
 
-    def _submit(self, row: BackfillRow) -> tuple[Remediation, str]:
+    def _submit(self, row: BackfillRow) -> Remediation:
         """Takes: a row. Returns: its `Remediation` (new, or the existing one for the same
-        bytes) and that job's content hash. Raises `FileReadError` or `_RowFailed`.
+        bytes). Raises `FileReadError` or `_RowFailed`.
 
         The manifest's hash, if it gave one, is checked before anything is stored: a file that
         changed since the manifest was made would otherwise leave an orphaned job behind. The
@@ -360,9 +378,10 @@ class BackfillService:
             )
         # Checked again against the stored job, in case the file changed after the first read.
         self._check_manifest_hash(row, remediation.content_hash)
-        return remediation, remediation.content_hash
+        return remediation
 
     def _check_manifest_hash(self, row: BackfillRow, content_hash: str) -> None:
-        """Raises `_RowFailed` if the manifest gave a hash for this row and it differs."""
+        """Takes: a row and a hash computed from the file. Raises `_RowFailed` if the manifest
+        gave a hash for this row and it differs."""
         if row.content_hash and row.content_hash != content_hash:
             raise _RowFailed(HASH_MISMATCH_REASON)
