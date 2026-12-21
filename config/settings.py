@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "api",
     "common",
     "remediation",
+    "backfill",
 ]
 
 MIDDLEWARE = [

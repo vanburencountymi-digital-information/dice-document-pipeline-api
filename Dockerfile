@@ -98,6 +98,7 @@ COPY --chown=app:app manage.py .
 COPY --chown=app:app config/ ./config/
 COPY --chown=app:app accounts/ ./accounts/
 COPY --chown=app:app api/ ./api/
+COPY --chown=app:app backfill/ ./backfill/
 COPY --chown=app:app common/ ./common/
 COPY --chown=app:app remediation/ ./remediation/
 

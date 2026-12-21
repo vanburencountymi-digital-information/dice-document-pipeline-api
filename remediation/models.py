@@ -26,6 +26,11 @@ FINISHED_STATUSES = (
 # Waiting or being worked on. Module level so the database constraint below can use it.
 UNFINISHED_STATUSES = (JobStatus.QUEUED, JobStatus.RUNNING)
 
+# One length for every stored file location, and for the sha256 hex digest, so a value that fits
+# one table can't be too long for another (other apps store these values too).
+URI_MAX_LENGTH = 500
+SHA256_HEX_LENGTH = 64
+
 
 class Remediation(models.Model):
     # The module-level names above exist because `Meta` (below) can't see this class's own
@@ -42,11 +47,11 @@ class Remediation(models.Model):
     )
     status = models.CharField(max_length=20, choices=JobStatus.choices, default=JobStatus.QUEUED)
 
-    source_pdf_uri = models.CharField(max_length=500)
-    content_hash = models.CharField(max_length=64)  # sha256 hex digest
+    source_pdf_uri = models.CharField(max_length=URI_MAX_LENGTH)
+    content_hash = models.CharField(max_length=SHA256_HEX_LENGTH)
     original_filename = models.CharField(max_length=255, default="", blank=True)
     error = models.TextField(blank=True)
-    final_output_uri = models.CharField(max_length=500, blank=True, default="")
+    final_output_uri = models.CharField(max_length=URI_MAX_LENGTH, blank=True, default="")
     # `settings.PIPELINE_VERSION` at creation time (ADR 0012) — the git tag this attempt's
     # pipeline logic actually ran under. Lets a retry decide whether a NONCOMPLIANT or ERROR
     # attempt is worth re-running: see `PipelineConfig.retry_floor_version` and ADR 0014.
@@ -111,7 +116,7 @@ class RemediationArtifact(models.Model):
     remediation = models.ForeignKey(Remediation, on_delete=models.CASCADE, related_name="artifacts")
     step = models.CharField(max_length=20, choices=Step.choices)
     status = models.CharField(max_length=20, choices=StepStatus.choices)
-    output_uri = models.CharField(max_length=500, blank=True)
+    output_uri = models.CharField(max_length=URI_MAX_LENGTH, blank=True)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
