@@ -2,6 +2,51 @@
 
 <!-- version list -->
 
+## v5.16.0 (2026-12-22)
+
+### Chores
+
+- Make `make migrate` build the image first
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+### Features
+
+- Add BackfillRow model and ADR 0046 for the local backfill (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Add file readers for the local backfill: local folder and S3 (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Add the local_backfill command and admin guide section (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Add the manifest parser, run lock and BackfillService (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Local_backfill command for running the pipeline over a manifest (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+### Refactoring
+
+- Apply second-round review fixes to the local backfill (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Share the OCR readiness wait between run_queued_tasks and local_backfill
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+- Wait for OCR inside the backfill lock and tidy the command (DIC-3165)
+  ([#59](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/59),
+  [`b661d7f`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/b661d7f2c1086e937ae834115047595a4dcea5f5))
+
+
 ## v5.15.1 (2026-12-17)
 
 ### Bug Fixes
