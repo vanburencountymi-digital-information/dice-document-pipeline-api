@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v5.18.0 (2026-12-22)
+
+### Features
+
+- ADR 0048 and Remediation.source for bulk import (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+- Bundle validator and serializers for bulk import, rename backfill command (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+- Import_backfilled_remediations_from_zip command and admin guide (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+- Import_backfilled_remediations_from_zip loads an export zip as finished jobs (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+- ImportBundleService loads an export zip as finished jobs (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+### Refactoring
+
+- Rename export_backfilled_remediations to export_backfilled_remediations_to_zip (DIC-3167)
+  ([#61](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/61),
+  [`46469a5`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/46469a5fc7a3a5a0afb842d1af7f060da01f8e7f))
+
+
 ## v5.17.0 (2026-12-22)
 
 ### Features
