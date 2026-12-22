@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.17.0 (2026-12-22)
+
+### Features
+
+- Export_backfilled_remediations command writes a zip bundle (DIC-3166)
+  ([#60](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/60),
+  [`7b3485e`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/7b3485e53f14c9eb96b1325be3423c5610dcfe82))
+
+
 ## v5.16.0 (2026-12-22)
 
 ### Chores
