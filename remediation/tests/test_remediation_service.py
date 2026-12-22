@@ -12,13 +12,17 @@ from parameterized import parameterized
 
 from accounts.tests.factories import ServiceAccountFactory
 from remediation.models import (
+    JobStatus,
     Remediation,
 )
 from remediation.services.remediation_service import RemediationService
 from remediation.tests.factories import (
     PdfUploadFactory,
     PipelineConfigFactory,
+    RemediationArtifactFactory,
     RemediationFactory,
+    RemediationScoreFactory,
+    VerificationResultFactory,
 )
 
 
@@ -663,3 +667,73 @@ class RemediationServiceFindFinishedAttemptTests(TestCase):
         result = RemediationService().find_finished_attempt(self.service_account, upload)
 
         self.assertIsNone(result)
+
+
+class RemediationServiceLatestAttemptsWithResultsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.service_account = ServiceAccountFactory()
+
+    def test_returns_one_attempt_per_document_the_newest(self) -> None:
+        RemediationFactory(
+            service_account=self.service_account, content_hash="a" * 64, status=JobStatus.ERROR
+        )
+        newest = RemediationFactory(service_account=self.service_account, content_hash="a" * 64)
+        other_document = RemediationFactory(
+            service_account=self.service_account, content_hash="b" * 64
+        )
+
+        latest = RemediationService().latest_attempts_with_results(self.service_account)
+
+        self.assertCountEqual([row.id for row in latest], [newest.id, other_document.id])
+
+    def test_each_document_gets_the_attempt_latest_for_document_gives(self) -> None:
+        for _ in range(3):
+            RemediationFactory(
+                service_account=self.service_account,
+                content_hash="a" * 64,
+                status=JobStatus.COMPLIANT,
+            )
+        service = RemediationService()
+
+        (latest,) = service.latest_attempts_with_results(self.service_account)
+
+        self.assertEqual(latest, service.latest_for_document(self.service_account, "a" * 64))
+
+    def test_attempts_made_at_the_same_moment_are_settled_by_id_in_both_queries(self) -> None:
+        moment = timezone.now()
+        attempts = [
+            RemediationFactory(
+                service_account=self.service_account,
+                content_hash="a" * 64,
+                status=JobStatus.COMPLIANT,
+            )
+            for _ in range(8)
+        ]
+        Remediation.objects.filter(pk__in=[a.pk for a in attempts]).update(created_at=moment)
+        service = RemediationService()
+
+        (latest,) = service.latest_attempts_with_results(self.service_account)
+
+        self.assertEqual(latest.id, max(attempt.id for attempt in attempts))
+        self.assertEqual(latest, service.latest_for_document(self.service_account, "a" * 64))
+
+    def test_another_accounts_attempts_are_not_returned(self) -> None:
+        RemediationFactory()
+
+        self.assertEqual(
+            RemediationService().latest_attempts_with_results(self.service_account), []
+        )
+
+    def test_steps_verdicts_and_score_are_already_loaded(self) -> None:
+        remediation = RemediationFactory(service_account=self.service_account)
+        RemediationArtifactFactory(remediation=remediation)
+        VerificationResultFactory(remediation=remediation)
+        RemediationScoreFactory(remediation=remediation)
+
+        (latest,) = RemediationService().latest_attempts_with_results(self.service_account)
+
+        with self.assertNumQueries(0):
+            list(latest.artifacts.all())
+            list(latest.verification_results.all())
+            latest.score  # noqa: B018

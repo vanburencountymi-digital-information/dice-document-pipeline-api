@@ -1,4 +1,8 @@
+import tempfile
+
+from django.conf import settings
 from django.db import connection
+from django.test import TestCase, override_settings
 
 # Keys no reader may ever follow out of its folder or bucket, or read as two names for one file.
 HOSTILE_KEYS = [
@@ -38,3 +42,19 @@ def database_session_count() -> int:
     with connection.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
         return cursor.fetchone()[0]
+
+
+def use_temporary_storage(test_case: TestCase) -> None:
+    """Takes: a running test. Sends stored files to a temporary folder for the length of the
+    test, whatever storage the environment configures (a bucket locally, a folder in CI)."""
+    media = tempfile.TemporaryDirectory()
+    test_case.addCleanup(media.cleanup)
+    override = override_settings(
+        MEDIA_ROOT=media.name,
+        STORAGES={
+            **settings.STORAGES,
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        },
+    )
+    override.enable()
+    test_case.addCleanup(override.disable)

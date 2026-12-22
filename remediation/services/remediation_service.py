@@ -26,6 +26,10 @@ from remediation.models import (
 
 LOGGER = logging.getLogger(__name__)
 
+# Newest attempt first. `-id` settles two attempts made at the same moment, so every query for
+# "the latest attempt" picks the same one.
+LATEST_ATTEMPT_ORDER = ("-created_at", "-id")
+
 
 def _parse_version(value: str) -> Version:
     """Best-effort semver parse for retry-eligibility comparisons (ADR 0014) — a blank or
@@ -283,8 +287,20 @@ class RemediationService:
     ) -> Remediation | None:
         return (
             Remediation.objects.filter(service_account=service_account, content_hash=content_hash)
-            .order_by("-created_at")
+            .order_by(*LATEST_ATTEMPT_ORDER)
             .first()
+        )
+
+    def latest_attempts_with_results(self, service_account: ServiceAccount) -> list[Remediation]:
+        """Takes: an account. Returns: its latest attempt for each document, whatever its
+        status, with steps, verification results and score already loaded.
+        "Latest" is the same attempt `latest_for_document` returns, ties included."""
+        return list(
+            Remediation.objects.filter(service_account=service_account)
+            .order_by("content_hash", *LATEST_ATTEMPT_ORDER)
+            .distinct("content_hash")
+            .select_related("score")
+            .prefetch_related("artifacts", "verification_results")
         )
 
     def create(
