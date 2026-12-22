@@ -6,7 +6,9 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from parameterized import parameterized
 
@@ -70,6 +72,50 @@ class RemediationServiceTests(TestCase):
         found = RemediationService().latest_for_document(self.service_account, "abc123")
 
         self.assertEqual(found, newest)
+
+    def test_latest_attempts_by_hash_gives_each_documents_newest_attempt_only_for_the_account(
+        self,
+    ) -> None:
+        RemediationFactory(service_account=self.service_account, content_hash="aaa")
+        newest_a = RemediationFactory(
+            service_account=self.service_account,
+            content_hash="aaa",
+            status=Remediation.JobStatus.COMPLIANT,
+        )
+        only_b = RemediationFactory(service_account=self.service_account, content_hash="bbb")
+        RemediationFactory(service_account=ServiceAccountFactory(), content_hash="ccc")
+
+        found = RemediationService().latest_attempts_by_hash(self.service_account)
+
+        self.assertEqual(
+            {key: value.id for key, value in found.items()},
+            {
+                "aaa": newest_a.id,
+                "bbb": only_b.id,
+            },
+        )
+        self.assertEqual(found["aaa"].status, Remediation.JobStatus.COMPLIANT)
+
+    def test_every_way_of_asking_for_the_latest_attempt_agrees_even_on_a_tie(self) -> None:
+        moment = timezone.now()
+        tied = [
+            RemediationFactory(
+                service_account=self.service_account,
+                content_hash="aaa",
+                status=Remediation.JobStatus.COMPLIANT,
+            )
+            for _ in range(3)
+        ]
+        Remediation.objects.filter(pk__in=[row.pk for row in tied]).update(created_at=moment)
+        service = RemediationService()
+
+        picked = {
+            service.latest_for_document(self.service_account, "aaa").id,  # type: ignore[union-attr]
+            service.latest_attempts_by_hash(self.service_account)["aaa"].id,
+            service.latest_attempts_with_results(self.service_account)[0].id,
+        }
+
+        self.assertEqual(len(picked), 1)
 
     def test_latest_for_document_includes_failed_remediation(self) -> None:
         remediation = RemediationFactory(
@@ -496,6 +542,21 @@ class RemediationServiceRecentSubmissionsTests(TestCase):
         usage = RemediationService().recent_submissions(self.service_account, 3600, lock=True)
 
         self.assertEqual(usage.count, 0)
+
+    def test_lock_account_locks_the_accounts_row(self) -> None:
+        with CaptureQueriesContext(connection) as queries:
+            RemediationService().lock_account(self.service_account)
+
+        self.assertEqual(len(queries), 1)
+        self.assertIn("FOR UPDATE", queries[0]["sql"])
+        self.assertIn("accounts_serviceaccount", queries[0]["sql"])
+
+    def test_recent_submissions_with_lock_locks_through_lock_account(self) -> None:
+        with patch.object(RemediationService, "lock_account", autospec=True) as lock_account:
+            RemediationService().recent_submissions(self.service_account, 3600, lock=True)
+
+        lock_account.assert_called_once()
+        self.assertEqual(lock_account.call_args.args[1], self.service_account)
 
 
 @override_settings(STUCK_QUEUED_MINUTES=60, STUCK_RUNNING_MINUTES=180)

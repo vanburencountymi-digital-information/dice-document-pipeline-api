@@ -1,6 +1,6 @@
 """Writes one service account's finished backfill results to a bundle, one zip file (ADR 0047).
 
-Exit codes: 0 = written, 1 = refused (see the message), 2 = a `remediate_manifest_pdfs_local` run is going.
+Exit codes: 0 = written, 1 = refused (see the message), 2 = another backfill run is going.
 """
 
 from pathlib import Path

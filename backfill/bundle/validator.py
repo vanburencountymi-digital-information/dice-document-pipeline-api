@@ -38,7 +38,7 @@ from backfill.bundle.types import (
     ImportedVerificationResult,
 )
 from backfill.bundle.zip_reader import ZipReader, ZipReadError
-from backfill.chunk_hasher import ChunkHasher
+from backfill.chunk_hasher import hash_chunks
 from backfill.format_problem_list import describe_problems
 from backfill.sanitize_text import printable_repr, quoted
 from backfill.serializers.import_bundle_serializer import (
@@ -290,9 +290,7 @@ class BundleValidator:
             for role, file in result.files.items():
                 if file is None:
                     continue
-                hasher = ChunkHasher()
-                for chunk in archive.chunks(file.path, expected_size=file.size):
-                    hasher.update(chunk)
+                hasher = hash_chunks(archive.chunks(file.path, expected_size=file.size))
                 if hasher.sha256 != file.sha256:
                     raise BundleError(
                         f"The {role.value} PDF of document {result.remediation.id} does not "

@@ -13,7 +13,7 @@ from django.utils import timezone
 from accounts.models import ServiceAccount
 from backfill.bundle.layout import BUNDLE_FILE_MODE, PARTIAL_SUFFIX, BundleMember, FileRole
 from backfill.bundle.types import BundleFile, BundleManifest, BundleVersions, ExportedResult
-from backfill.chunk_hasher import COPY_CHUNK_BYTES, ChunkHasher
+from backfill.chunk_hasher import COPY_CHUNK_BYTES, hash_chunks
 from backfill.lock import BackfillLock
 from backfill.serializers.export_bundle_serializer import ExportBundleSerializer
 from common.db import repeatable_read_snapshot
@@ -288,7 +288,6 @@ class ExportService:
         except FileNotFoundError:
             # Only the storage read says "missing"; a problem writing here is a different error.
             raise ExportError(f"A stored PDF for result {remediation.id} is missing.") from None
-        hasher = ChunkHasher()
         # `force_zip64`: the size is not known up front, and a PDF over 4 GB must still fit.
         with (
             source,
@@ -296,7 +295,5 @@ class ExportService:
                 self._member_info(path, zipfile.ZIP_STORED), "w", force_zip64=True
             ) as target,
         ):
-            for chunk in source.chunks(COPY_CHUNK_BYTES):
-                hasher.update(chunk)
-                target.write(chunk)
+            hasher = hash_chunks(source.chunks(COPY_CHUNK_BYTES), copy_to=target)
         return BundleFile(path, hasher.sha256, hasher.size)

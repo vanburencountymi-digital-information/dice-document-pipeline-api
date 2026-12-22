@@ -33,6 +33,7 @@ from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
 from remediation.adapters.scoring.pike_pdf import (
     PikePdfAdapter as ScoringPikePdfAdapter,
 )
+from remediation.build_storage_paths import build_step_output_dir
 from remediation.models import (
     Remediation,
     RemediationArtifact,
@@ -82,9 +83,11 @@ class ArtifactService:
         isn't guaranteed to have one (`S3Storage.path()` raises `NotImplementedError`).
         Combine with a filename and pass to `persist_output` as the destination URI.
         """
-        return (
-            f"remediations/{remediation.service_account_id}/"
-            f"{remediation.content_hash}/{remediation.id}/{self.step.value}/"
+        return build_step_output_dir(
+            remediation.service_account_id,
+            remediation.content_hash,
+            remediation.id,
+            self.step.value,
         )
 
     @contextmanager

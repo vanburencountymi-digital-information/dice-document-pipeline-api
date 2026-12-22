@@ -10,8 +10,20 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 POSTGRES_BACKFILL_LOCK_KEY = 0x6C6F63616C626B66
 
 
+# The commands that take the lock; the refusal names them all.
+LOCKING_COMMANDS = (
+    "remediate_manifest_pdfs_local",
+    "export_backfilled_remediations",
+    "import_backfilled_remediations",
+)
+LOCKED_MESSAGE = (
+    f"Another backfill run ({', '.join(LOCKING_COMMANDS[:-1])} or {LOCKING_COMMANDS[-1]}) "
+    "is already going."
+)
+
+
 class BackfillLocked(Exception):
-    """Another `remediate_manifest_pdfs_local` run holds the lock."""
+    """Another backfill run (remediate, export or import) holds the lock."""
 
 
 class BackfillLockLost(Exception):
@@ -19,7 +31,8 @@ class BackfillLockLost(Exception):
 
 
 class BackfillLock:
-    """One `remediate_manifest_pdfs_local` run at a time, using a Postgres advisory lock.
+    """One backfill run at a time, using a Postgres advisory lock. The remediate, export and
+    import commands all take it.
 
     The lock lives on its own database connection, not Django's default one. The pipeline
     closes the default connection between steps (`drop_connection_if_safe`, DIC-2416), and a
@@ -44,7 +57,7 @@ class BackfillLock:
             raise
         if not acquired:
             connection.close()
-            raise BackfillLocked("Another remediate_manifest_pdfs_local run is already going.")
+            raise BackfillLocked(LOCKED_MESSAGE)
         self._connection = connection
         return self
 

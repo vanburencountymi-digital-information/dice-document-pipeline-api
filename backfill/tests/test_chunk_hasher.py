@@ -1,8 +1,9 @@
 import hashlib
+import io
 
 from django.test import SimpleTestCase
 
-from backfill.chunk_hasher import ChunkHasher
+from backfill.chunk_hasher import ChunkHasher, hash_chunks
 
 
 class ChunkHasherTests(SimpleTestCase):
@@ -20,3 +21,19 @@ class ChunkHasherTests(SimpleTestCase):
 
         self.assertEqual(hasher.sha256, hashlib.sha256(b"").hexdigest())
         self.assertEqual(hasher.size, 0)
+
+
+class HashChunksTests(SimpleTestCase):
+    def test_it_hashes_every_chunk_and_writes_none_by_default(self) -> None:
+        hasher = hash_chunks(iter([b"%PDF-", b"1.4"]))
+
+        self.assertEqual(hasher.sha256, hashlib.sha256(b"%PDF-1.4").hexdigest())
+        self.assertEqual(hasher.size, 8)
+
+    def test_it_copies_each_chunk_to_the_file_given(self) -> None:
+        target = io.BytesIO()
+
+        hasher = hash_chunks(iter([b"%PDF-", b"1.4"]), copy_to=target)
+
+        self.assertEqual(target.getvalue(), b"%PDF-1.4")
+        self.assertEqual(hasher.size, 8)
