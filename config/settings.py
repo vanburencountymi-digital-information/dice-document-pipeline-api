@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "api",
     "common",
     "remediation",
+    "backfill",
 ]
 
 MIDDLEWARE = [
@@ -226,6 +227,21 @@ STORAGES = {
     # `collectstatic`.
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
+
+# `manage.py local_backfill --s3` (DIC-3165, ADR 0046). The bucket the PDFs are read FROM (the
+# WordPress site's), not the pipeline's `S3_*` bucket above. It has its own read-only key, for
+# that job only. Environment only, with no fallback to the `S3_*` keys. Unset means the command
+# refuses to read from S3.
+BACKFILL_S3_BUCKET_NAME = env.str("BACKFILL_S3_BUCKET_NAME", default="")
+BACKFILL_S3_ENDPOINT_URL = env.str("BACKFILL_S3_ENDPOINT_URL", default="")
+BACKFILL_S3_ACCESS_KEY = env.str("BACKFILL_S3_ACCESS_KEY", default="")
+BACKFILL_S3_SECRET_KEY = env.str("BACKFILL_S3_SECRET_KEY", default="")
+# Optional; boto's defaults apply when empty. R2 and Garage need "path" addressing.
+BACKFILL_S3_REGION_NAME = env.str("BACKFILL_S3_REGION_NAME", default="")
+BACKFILL_S3_ADDRESSING_STYLE = env.str("BACKFILL_S3_ADDRESSING_STYLE", default="")
+# The clock `local_backfill --stop-at HH:MM` is read in (a name like "America/Detroit").
+# The container runs in UTC, so without this "06:30" would mean 06:30 UTC.
+BACKFILL_TIME_ZONE = env.str("BACKFILL_TIME_ZONE", default=TIME_ZONE)
 
 # Nightly database backups (`manage.py backup_database`, django-dbbackup, DIC-2540). A separate
 # bucket and token from the documents above, and only the backup job gets them.

@@ -1,6 +1,7 @@
 import time
 
 import httpx
+from django.conf import settings
 
 
 class HybridServerNotReady(Exception):
@@ -35,3 +36,19 @@ class OpenDataLoaderHybridClient:
                     f"OCR server at {self.base_url} not ready after {timeout:.0f}s"
                 )
             time.sleep(poll_interval)
+
+
+def ocr_is_enabled() -> bool:
+    """Returns: whether OCR is switched on and an OCR server is configured. The one place the
+    commands that wait for the OCR server ask this."""
+    return bool(settings.RUN_OCR and settings.OPENDATALOADER_HYBRID_URL)
+
+
+def wait_for_ocr() -> None:
+    """Waits for the configured OCR server to finish loading, using the timeout and poll
+    settings. Call only when `ocr_is_enabled()`. Raises `HybridServerNotReady` if it never
+    comes up; the caller chooses the message and exit code."""
+    OpenDataLoaderHybridClient(settings.OPENDATALOADER_HYBRID_URL).wait_until_ready(
+        timeout=settings.OCR_READY_TIMEOUT_SECONDS,
+        poll_interval=settings.OCR_READY_POLL_SECONDS,
+    )

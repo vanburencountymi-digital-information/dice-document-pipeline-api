@@ -1,10 +1,15 @@
 from unittest.mock import patch
 
 import httpx
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from parameterized import parameterized
 
-from remediation.hybrid_client import HybridServerNotReady, OpenDataLoaderHybridClient
+from remediation.hybrid_client import (
+    HybridServerNotReady,
+    OpenDataLoaderHybridClient,
+    ocr_is_enabled,
+    wait_for_ocr,
+)
 
 HEALTH_URL = "http://ocr:5002/health"
 
@@ -51,3 +56,43 @@ class OpenDataLoaderHybridClientTests(SimpleTestCase):
             self.client.wait_until_ready(timeout=60, poll_interval=5)
 
         self.assertEqual(mock_time.sleep.call_count, 1)
+
+
+class OcrSettingsHelperTests(SimpleTestCase):
+    """The one place the commands ask "is OCR on?" and "wait for it"."""
+
+    @parameterized.expand(
+        [
+            ("on_with_url", True, "http://ocr:5002", True),
+            ("off", False, "http://ocr:5002", False),
+            ("on_without_url", True, "", False),
+            ("off_without_url", False, "", False),
+        ]
+    )
+    def test_ocr_is_enabled_only_when_switched_on_and_a_server_is_set(
+        self, _name, run_ocr, url, expected
+    ) -> None:
+        with override_settings(RUN_OCR=run_ocr, OPENDATALOADER_HYBRID_URL=url):
+            self.assertIs(ocr_is_enabled(), expected)
+
+    @override_settings(
+        OPENDATALOADER_HYBRID_URL="http://ocr:5002",
+        OCR_READY_TIMEOUT_SECONDS=600,
+        OCR_READY_POLL_SECONDS=5,
+    )
+    @patch("remediation.hybrid_client.OpenDataLoaderHybridClient", autospec=True)
+    def test_wait_for_ocr_uses_the_server_and_timeouts_from_settings(self, mock_client_cls) -> None:
+        wait_for_ocr()
+
+        mock_client_cls.assert_called_once_with("http://ocr:5002")
+        mock_client_cls.return_value.wait_until_ready.assert_called_once_with(
+            timeout=600, poll_interval=5
+        )
+
+    @override_settings(OPENDATALOADER_HYBRID_URL="http://ocr:5002")
+    @patch("remediation.hybrid_client.OpenDataLoaderHybridClient", autospec=True)
+    def test_wait_for_ocr_lets_a_server_that_never_comes_up_raise(self, mock_client_cls) -> None:
+        mock_client_cls.return_value.wait_until_ready.side_effect = HybridServerNotReady("down")
+
+        with self.assertRaises(HybridServerNotReady):
+            wait_for_ocr()

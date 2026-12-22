@@ -22,7 +22,6 @@ from api.serializers import (
     SubmissionLimitSerializer,
 )
 from api.submission_limits import SubmissionLimitLike, limit_for
-from remediation.models import Remediation
 from remediation.serializers.remediation_serializers import (
     RemediationSerializer,
     RemediationUploadSerializer,
@@ -185,7 +184,7 @@ class CreateRemediationView(EnforceAccountLimitsMixin):
         if callback_url:
             callback, callback_created = service.register_callback(remediation, callback_url)
             # If job is already completed, post to webhook now.
-            if callback_created and remediation.status in Remediation.FINISHED_STATUSES:
+            if callback_created and remediation.is_finished:
                 send_webhook_notification.enqueue(str(callback.id))
 
         if service.claim_enqueue(remediation, created):

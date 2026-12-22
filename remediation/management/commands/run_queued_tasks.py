@@ -17,12 +17,11 @@ Local dev doesn't use this: docker-compose's `worker` runs `db_worker` continuou
 
 from typing import Any
 
-from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from common.startup_warnings import report_worker_config_warnings
-from remediation.hybrid_client import HybridServerNotReady, OpenDataLoaderHybridClient
+from remediation.hybrid_client import HybridServerNotReady, ocr_is_enabled, wait_for_ocr
 from remediation.services.task_queue_service import TaskQueueService
 
 
@@ -36,13 +35,10 @@ class Command(BaseCommand):
 
         report_worker_config_warnings()
 
-        if settings.RUN_OCR and settings.OPENDATALOADER_HYBRID_URL:
+        if ocr_is_enabled():
             self.stdout.write("Work queued; waiting for the OCR server to be ready...")
             try:
-                OpenDataLoaderHybridClient(settings.OPENDATALOADER_HYBRID_URL).wait_until_ready(
-                    timeout=settings.OCR_READY_TIMEOUT_SECONDS,
-                    poll_interval=settings.OCR_READY_POLL_SECONDS,
-                )
+                wait_for_ocr()
             except HybridServerNotReady as exc:
                 # Non-zero exit, so the run shows as failed; the tasks stay queued for the
                 # next scheduled run.
