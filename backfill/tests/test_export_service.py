@@ -23,6 +23,7 @@ from backfill.export_format import (
 from backfill.lock import BackfillLock, BackfillLocked, BackfillLockLost
 from backfill.services.export_service import ExportError, ExportService
 from backfill.tests.factories import ExportableRemediationFactory
+from backfill.tests.helpers import use_temporary_storage
 from remediation.models import Remediation, RemediationArtifact
 from remediation.services.remediation_service import RemediationService
 from remediation.tests.factories import (
@@ -51,6 +52,7 @@ class ExportServiceTests(TestCase):
         cls.account = ServiceAccountFactory()
 
     def setUp(self) -> None:
+        use_temporary_storage(self)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.output = Path(folder.name) / "bundle.zip"

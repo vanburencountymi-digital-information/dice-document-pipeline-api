@@ -27,6 +27,7 @@ from backfill.serializers import (
     ManifestRowSerializer,
 )
 from backfill.tests.factories import ExportableRemediationFactory
+from backfill.tests.helpers import use_temporary_storage
 from remediation.models import SHA256_HEX_LENGTH, Remediation
 from remediation.services.remediation_service import RemediationService
 from remediation.tests.factories import (
@@ -161,6 +162,9 @@ def serialized_entries(
 
 
 class ExportRemediationSerializerTests(TestCase):
+    def setUp(self) -> None:
+        use_temporary_storage(self)
+
     def test_only_the_named_fields_are_written(self) -> None:
         # An allowlist: a field added to a model later must not be exported by accident.
         remediation = ExportableRemediationFactory()
