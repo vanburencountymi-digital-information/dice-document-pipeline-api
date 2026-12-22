@@ -85,6 +85,22 @@ At the end it prints how many files are done, failed and left, why it stopped, a
 
 A file that finishes as non-compliant or with an error counts as done. It is a result, not a failure to run.
 
+## Exporting results (needs a terminal)
+
+Copies one account's finished results out of the computer that ran the backfill, into one zip file. A later step loads that file into staging or prod. Background: [ADR 0047](adrs/0047-export-backfilled-remediations.md).
+
+```
+python manage.py export_backfilled_remediations --service-account 3 --output /exports/county-a.zip
+```
+
+- `--output` must be a new file name. Nothing is ever overwritten.
+- The zip holds `manifest.json` and each original and final PDF. It includes results that are non-compliant or ended in an error.
+- Treat the file as private: it holds the PDFs, and the error messages in it can mention file paths or server names.
+- Files still waiting or running are left out, and listed when it finishes. Finish the backfill first.
+- Every result must come from the same release. If not, it stops and says which releases it found. Run the backfill again on one release.
+- Stop the worker first (`docker compose stop worker`), as for the backfill. The zip is a copy of what was finished when you ran it.
+- It can't run while `local_backfill` is running (exit code 2). Other refusals exit with code 1.
+
 ## Deleting
 
 Deleting an account also deletes its tokens, so they stop working. This can't be undone.

@@ -1,13 +1,39 @@
-from django.test import SimpleTestCase
+from datetime import UTC, datetime
+
+from django.test import SimpleTestCase, TestCase
 from parameterized import parameterized
 
+from accounts.models import ServiceAccount
+from accounts.tests.factories import ServiceAccountFactory
+from backfill.export_format import (
+    BundleFile,
+    BundleManifest,
+    BundleVersions,
+    EntryKey,
+    ExportedResult,
+    FileEntryKey,
+    FileRole,
+    ManifestKey,
+    VersionKey,
+)
 from backfill.serializers import (
     MAX_FILENAME_LENGTH,
     SHA256_HEX,
+    ExportFileSerializer,
+    ExportManifestSerializer,
+    ExportServiceAccountSerializer,
+    ExportVersionsSerializer,
     ManifestColumn,
     ManifestRowSerializer,
 )
+from backfill.tests.factories import ExportableRemediationFactory
 from remediation.models import SHA256_HEX_LENGTH, Remediation
+from remediation.services.remediation_service import RemediationService
+from remediation.tests.factories import (
+    RemediationArtifactFactory,
+    RemediationScoreFactory,
+    VerificationResultFactory,
+)
 
 GOOD_HASH = "a" * 64
 GOOD_ROW = {
@@ -113,3 +139,120 @@ class LimitsTests(SimpleTestCase):
     def test_the_hash_pattern_is_as_long_as_a_sha256(self) -> None:
         self.assertTrue(SHA256_HEX.fullmatch("a" * SHA256_HEX_LENGTH))
         self.assertFalse(SHA256_HEX.fullmatch("a" * (SHA256_HEX_LENGTH + 1)))
+
+
+def serialized_entries(
+    remediations: list[Remediation], account: ServiceAccount | None = None
+) -> list[dict]:
+    """The manifest's `remediations` list for these results, each with an original and no final."""
+    entry = BundleFile("files/x/original.pdf", "a" * 64, 10)
+    account = account or remediations[0].service_account
+    manifest = BundleManifest(
+        exported_at=datetime(2026, 12, 23, tzinfo=UTC),
+        service_account=account,
+        versions=BundleVersions(pipeline="1.0.0", opendataloader_pdf="2.6.0", verapdf=[]),
+        unfinished_documents_skipped=0,
+        remediations=[
+            ExportedResult(remediation, {FileRole.ORIGINAL: entry, FileRole.FINAL: None})
+            for remediation in remediations
+        ],
+    )
+    return ExportManifestSerializer(manifest).data[ManifestKey.REMEDIATIONS]
+
+
+class ExportRemediationSerializerTests(TestCase):
+    def test_only_the_named_fields_are_written(self) -> None:
+        # An allowlist: a field added to a model later must not be exported by accident.
+        remediation = ExportableRemediationFactory()
+        RemediationArtifactFactory(remediation=remediation)
+        VerificationResultFactory(remediation=remediation)
+        RemediationScoreFactory(remediation=remediation)
+
+        (data,) = serialized_entries([remediation])
+
+        self.assertEqual(
+            set(data),
+            {
+                "id",
+                "status",
+                "content_hash",
+                "original_filename",
+                "error",
+                "pipeline_version",
+                "created_at",
+                "started_at",
+                "completed_at",
+                "artifacts",
+                "verification_results",
+                "score",
+                EntryKey.FILES,
+            },
+        )
+        self.assertEqual(
+            data["files"],
+            {
+                "original": {"path": "files/x/original.pdf", "sha256": "a" * 64, "size": 10},
+                "final": None,
+            },
+        )
+        self.assertEqual(set(data["artifacts"][0]), {"step", "status", "error", "created_at"})
+        self.assertEqual(
+            set(data["verification_results"][0]),
+            {"step", "is_compliant", "verapdf_version", "failed_rules", "created_at"},
+        )
+        self.assertEqual(
+            set(data["score"]), {"score", "grade", "manual_review_items", "created_at"}
+        )
+
+    def test_a_document_with_no_score_still_has_the_score_key_as_null(self) -> None:
+        # The import reads `score` from every entry, so a missing key would break it.
+        (data,) = serialized_entries([ExportableRemediationFactory()])
+
+        self.assertIn("score", data)
+        self.assertIsNone(data["score"])
+
+    def test_what_the_service_loads_is_all_the_serializer_needs(self) -> None:
+        # If the serializer gains a relation the service does not load, this fails instead of
+        # the export quietly making a query per document.
+        account = ServiceAccountFactory()
+        remediation = ExportableRemediationFactory(service_account=account)
+        RemediationArtifactFactory(remediation=remediation)
+        VerificationResultFactory(remediation=remediation)
+        RemediationScoreFactory(remediation=remediation)
+        latest = RemediationService().latest_attempts_with_results(account)
+        account = ServiceAccount.objects.select_related("organization").get(pk=account.pk)
+
+        with self.assertNumQueries(0):
+            serialized_entries(latest, account)
+
+
+class ExportServiceAccountSerializerTests(TestCase):
+    def test_it_names_the_account_and_its_organization(self) -> None:
+        account = ServiceAccountFactory()
+
+        data = ExportServiceAccountSerializer(account).data
+
+        self.assertEqual(
+            dict(data),
+            {"id": account.id, "name": account.name, "organization": account.organization.name},
+        )
+
+
+class BundleNamesMatchSerializersTests(SimpleTestCase):
+    """`export_format.py` holds the names the import will read. These fail if a serializer drifts
+    from them, so a rename on one side cannot slip through."""
+
+    def test_manifest_keys_are_the_manifest_serializers_fields(self) -> None:
+        self.assertEqual(set(ExportManifestSerializer().fields), {key.value for key in ManifestKey})
+
+    def test_version_keys_are_the_versions_serializers_fields(self) -> None:
+        self.assertEqual(set(ExportVersionsSerializer().fields), {key.value for key in VersionKey})
+
+    def test_file_entry_keys_are_the_file_serializers_fields(self) -> None:
+        self.assertEqual(set(ExportFileSerializer().fields), {key.value for key in FileEntryKey})
+
+    def test_the_files_key_is_the_one_each_entry_gets(self) -> None:
+        self.assertEqual(EntryKey.FILES.value, "files")
+
+    def test_the_file_roles_are_original_and_final(self) -> None:
+        self.assertEqual({role.value for role in FileRole}, {"original", "final"})
