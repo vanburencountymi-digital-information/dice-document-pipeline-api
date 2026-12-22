@@ -129,7 +129,7 @@ class RemediationService:
         reusable = self._reusable_attempt(
             service_account, self._hash_file(uploaded_file), force=False
         )
-        if reusable is None or reusable.status not in Remediation.FINISHED_STATUSES:
+        if reusable is None or not reusable.is_finished:
             return None
         return reusable
 

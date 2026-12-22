@@ -202,7 +202,9 @@ class BackfillService:
         """Takes: a row. Reads its file, submits it through the normal pipeline, runs it to
         the end and records the outcome on the row. Returns: the status it gave the row
         (`DONE` or `FAILED`). Never raises for a problem with one file:
-        that row is marked failed and the caller carries on. Ctrl-C is not caught: the row
+        that row is marked failed and the caller carries on. A database failure is the one
+        exception: the row can't be saved, so the error propagates, the run stops and the row
+        stays pending for the next run. Ctrl-C is not caught: the row
         stays as it was, and the next run finishes the job that was left running."""
         try:
             remediation = self._submit(row)
@@ -285,7 +287,7 @@ class BackfillService:
                 status = self.process_row(row)
                 if status == BackfillRowStatus.DONE:
                     done += 1
-                elif status == BackfillRowStatus.FAILED:
+                else:
                     failed += 1
             if stopped is StopReason.NOTHING_LEFT and self._rows_remain_after(
                 manifest_sha256, include_failed, rows

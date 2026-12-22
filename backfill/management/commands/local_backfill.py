@@ -91,12 +91,12 @@ class Command(BaseCommand):
         """Takes: the parsed options. Checks all of them before anything is loaded, so a typo
         costs nothing, then loads and runs (or previews). Raises `CommandError`; its
         `returncode` is the exit code (see the module docstring)."""
-        account = self._service_account(options["service_account"])
-        limit = self._limit(options["limit"])
+        account = self._get_service_account(options["service_account"])
+        limit = self._parse_limit(options["limit"])
         stop_at = None
         if options["stop_at"]:
-            stop_at = resolve_stop_at(options["stop_at"], timezone.now(), self._zone())
-        reader = self._reader(options)
+            stop_at = resolve_stop_at(options["stop_at"], timezone.now(), self._get_stop_zone())
+        reader = self._build_reader(options)
         service = BackfillService(reader)
         manifest = options["manifest"]
         include_failed = options["retry_failed"]
@@ -204,7 +204,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  ...and {len(rows) - MAX_FAILURES_LISTED} more.")
 
     @staticmethod
-    def _service_account(account_id: int) -> ServiceAccount:
+    def _get_service_account(account_id: int) -> ServiceAccount:
         """Takes: an id. Returns: that account. Raises `CommandError` if there is none."""
         try:
             return ServiceAccount.objects.get(pk=account_id)
@@ -212,7 +212,7 @@ class Command(BaseCommand):
             raise CommandError(f"There is no service account with id {account_id}.") from None
 
     @staticmethod
-    def _limit(text: str | None) -> int | None:
+    def _parse_limit(text: str | None) -> int | None:
         """Takes: the `--limit` text. Returns: it as a number, or None for "no limit".
         Raises `CommandError` unless it is a whole number of 1 or more."""
         if text is None:
@@ -222,7 +222,7 @@ class Command(BaseCommand):
         return int(text)
 
     @staticmethod
-    def _zone() -> ZoneInfo:
+    def _get_stop_zone() -> ZoneInfo:
         """Returns: the zone `--stop-at` is read in (`BACKFILL_TIME_ZONE`). Raises
         `CommandError` if the setting is not a zone name."""
         try:
@@ -234,7 +234,7 @@ class Command(BaseCommand):
             ) from None
 
     @staticmethod
-    def _reader(options: dict[str, Any]) -> FileReaderAdapter:
+    def _build_reader(options: dict[str, Any]) -> FileReaderAdapter:
         """Takes: the options. Returns: the reader for `--folder` or `--s3`. Raises
         `CommandError` if S3 is chosen but its settings are missing."""
         if options["s3"]:

@@ -2,7 +2,7 @@ import contextlib
 from types import TracebackType
 from typing import Self
 
-from django.db import connections
+from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 
 # The ASCII bytes of "localbkf": an arbitrary id for this one lock. Do not change it while a
@@ -34,7 +34,7 @@ class BackfillLock:
         self._connection: BaseDatabaseWrapper | None = None
 
     def __enter__(self) -> Self:
-        connection = connections.create_connection("default")
+        connection = connections.create_connection(DEFAULT_DB_ALIAS)
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_try_advisory_lock(%s)", [POSTGRES_BACKFILL_LOCK_KEY])
