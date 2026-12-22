@@ -25,7 +25,7 @@ from backfill.services.types import ImportReport
 
 class Command(BaseCommand):
     help = (
-        "Loads a zip made by export_backfilled_remediations into this database and storage as "
+        "Loads a zip made by export_backfilled_remediations_to_zip into this database and storage as "
         "finished results. A document that already has a result here is left alone (ADR 0048)."
     )
 

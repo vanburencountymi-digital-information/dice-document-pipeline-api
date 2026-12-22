@@ -90,7 +90,7 @@ A file that finishes as non-compliant or with an error counts as done. It is a r
 Copies one account's finished results out of the computer that ran the backfill, into one zip file. A later step loads that file into staging or prod. Background: [ADR 0047](adrs/0047-export-backfilled-remediations.md).
 
 ```
-python manage.py export_backfilled_remediations --service-account 3 --output /exports/county-a.zip
+python manage.py export_backfilled_remediations_to_zip --service-account 3 --output /exports/county-a.zip
 ```
 
 - `--output` must be a new file name. Nothing is ever overwritten.

@@ -125,7 +125,7 @@ The API authenticates requests with a token tied to a `ServiceAccount`. To set o
 
 More on organizations, accounts, limits and the backfill account: [Admin guide](docs/admin-guide.md).
 
-Moving old results into this system takes three commands, each described in the admin guide: `remediate_manifest_pdfs_local` (run old PDFs through the pipeline on one computer), `export_backfilled_remediations` (copy the results into one zip) and `import_backfilled_remediations_from_zip` (load that zip into staging or prod).
+Moving old results into this system takes three commands, each described in the admin guide: `remediate_manifest_pdfs_local` (run old PDFs through the pipeline on one computer), `export_backfilled_remediations_to_zip` (copy the results into one zip) and `import_backfilled_remediations_from_zip` (load that zip into staging or prod).
 
 ### In the browser
 

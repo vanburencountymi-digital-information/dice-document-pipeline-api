@@ -13,7 +13,7 @@ POSTGRES_BACKFILL_LOCK_KEY = 0x6C6F63616C626B66
 # The commands that take the lock; the refusal names them all.
 LOCKING_COMMANDS = (
     "remediate_manifest_pdfs_local",
-    "export_backfilled_remediations",
+    "export_backfilled_remediations_to_zip",
     "import_backfilled_remediations_from_zip",
 )
 LOCKED_MESSAGE = (

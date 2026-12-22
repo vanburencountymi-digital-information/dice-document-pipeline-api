@@ -12,13 +12,13 @@ from backfill.lock import BackfillLocked, BackfillLockLost
 from backfill.package_versions import OCR_PACKAGE_NAME
 from backfill.services.export_service import ExportError, ExportResult, ExportService
 
-COMMAND_MODULE = "backfill.management.commands.export_backfilled_remediations"
+COMMAND_MODULE = "backfill.management.commands.export_backfilled_remediations_to_zip"
 OUTPUT = Path("/tmp/does-not-matter/bundle.zip")
 
 
 def run_command(*args: str) -> str:
     out = StringIO()
-    call_command("export_backfilled_remediations", *args, stdout=out)
+    call_command("export_backfilled_remediations_to_zip", *args, stdout=out)
     return out.getvalue()
 
 
