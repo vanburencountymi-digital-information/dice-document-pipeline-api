@@ -1,5 +1,4 @@
-"""The format of an export bundle: the names, numbers and shapes shared by whatever writes one
-and whatever reads it (ADR 0047).
+"""The layout of an export bundle: what is named what, and where (ADR 0047).
 
 A bundle is one zip file: `manifest.json` at its top, and each PDF under `files/<remediation id>/`.
 The enums below name the keys in the manifest, for the import to read. The serializers that write
@@ -8,11 +7,7 @@ spelling mistake on either side fails a test, not a run.
 """
 
 import enum
-from dataclasses import dataclass
-from datetime import datetime
-
-from accounts.models import ServiceAccount
-from remediation.models import Remediation
+from uuid import UUID
 
 BUNDLE_FORMAT_VERSION = 1
 # Only the owner may open a bundle: the PDFs can be sensitive documents.
@@ -28,7 +23,7 @@ class BundleMember(enum.StrEnum):
     FILES_DIR = "files"
 
 
-class ManifestKey(enum.StrEnum):
+class BundleManifestKey(enum.StrEnum):
     """The keys at the top of `manifest.json`."""
 
     FORMAT_VERSION = "format_version"
@@ -37,6 +32,14 @@ class ManifestKey(enum.StrEnum):
     VERSIONS = "versions"
     UNFINISHED_SKIPPED = "unfinished_documents_skipped"
     REMEDIATIONS = "remediations"
+
+
+class AccountKey(enum.StrEnum):
+    """The keys inside `service_account`: who the bundle is for."""
+
+    ID = "id"
+    NAME = "name"
+    ORGANIZATION = "organization"
 
 
 class VersionKey(enum.StrEnum):
@@ -48,8 +51,12 @@ class VersionKey(enum.StrEnum):
 
 
 class EntryKey(enum.StrEnum):
-    """Keys of a remediation's entry that are not model fields."""
+    """Keys of a remediation's entry that hold more than a plain column: its step results,
+    verdicts, score and PDFs. The import takes these out of an entry to build its parts."""
 
+    ARTIFACTS = "artifacts"
+    VERIFICATION_RESULTS = "verification_results"
+    SCORE = "score"
     FILES = "files"
 
 
@@ -64,6 +71,11 @@ class FileRole(enum.StrEnum):
         """The name the PDF is stored under in the bundle: "original.pdf" or "final.pdf"."""
         return f"{self.value}.pdf"
 
+    def member_path(self, remediation_id: UUID | str) -> str:
+        """Takes: a remediation's id. Returns: where this PDF sits in the zip. The export writes
+        to this name and the import looks only at this name, never at a path the manifest gives."""
+        return f"{BundleMember.FILES_DIR}/{remediation_id}/{self.filename}"
+
 
 class FileEntryKey(enum.StrEnum):
     """The keys of one file entry."""
@@ -71,45 +83,3 @@ class FileEntryKey(enum.StrEnum):
     PATH = "path"
     SHA256 = "sha256"
     SIZE = "size"
-
-
-@dataclass(frozen=True)
-class BundleFile:
-    """A PDF written into the bundle: its path inside the zip, SHA-256 and size in bytes.
-    The field names are `FileEntryKey`'s values."""
-
-    path: str
-    sha256: str
-    size: int
-
-
-@dataclass(frozen=True)
-class BundleVersions:
-    """What produced the results: the release tag, the `opendataloader-pdf` package version,
-    and each veraPDF version found on the results."""
-
-    pipeline: str
-    opendataloader_pdf: str
-    verapdf: list[str]
-
-
-@dataclass(frozen=True)
-class ExportedResult:
-    """One document in the bundle: its remediation, and the PDFs copied for it (None for a
-    final PDF that does not exist)."""
-
-    remediation: Remediation
-    files: dict[FileRole, BundleFile | None]
-
-
-@dataclass(frozen=True)
-class BundleManifest:
-    """Everything `manifest.json` says, before it is written. `ExportManifestSerializer` turns
-    it into the file's content."""
-
-    exported_at: datetime
-    service_account: ServiceAccount
-    versions: BundleVersions
-    unfinished_documents_skipped: int
-    remediations: list[ExportedResult]
-    format_version: int = BUNDLE_FORMAT_VERSION

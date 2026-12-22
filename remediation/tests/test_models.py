@@ -3,7 +3,13 @@ from __future__ import annotations
 from django.test import SimpleTestCase, TestCase
 from parameterized import parameterized
 
-from remediation.models import PipelineConfig, Remediation, RemediationSource
+from remediation.models import (
+    SHA256_HEX,
+    SHA256_HEX_LENGTH,
+    PipelineConfig,
+    Remediation,
+    RemediationSource,
+)
 from remediation.tests.factories import PipelineConfigFactory, RemediationFactory
 
 
@@ -53,3 +59,11 @@ class RemediationIsFinishedTests(SimpleTestCase):
     )
     def test_only_a_finished_status_counts(self, status: str, expected: bool) -> None:
         self.assertIs(Remediation(status=status).is_finished, expected)
+
+
+class Sha256PatternTests(SimpleTestCase):
+    def test_it_matches_exactly_a_sha256_in_hex(self) -> None:
+        self.assertTrue(SHA256_HEX.fullmatch("a" * SHA256_HEX_LENGTH))
+        self.assertTrue(SHA256_HEX.fullmatch("A" * SHA256_HEX_LENGTH))
+        self.assertFalse(SHA256_HEX.fullmatch("a" * (SHA256_HEX_LENGTH + 1)))
+        self.assertFalse(SHA256_HEX.fullmatch("g" * SHA256_HEX_LENGTH))

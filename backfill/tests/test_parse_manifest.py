@@ -4,8 +4,9 @@ from dataclasses import fields
 from django.test import SimpleTestCase
 from parameterized import parameterized
 
-from backfill.manifest import ManifestError, ManifestRow, parse_manifest
-from backfill.serializers import ManifestColumn
+from backfill.manifest.parse_manifest import parse_manifest
+from backfill.manifest.types import ManifestError, ManifestRow
+from backfill.serializers.manifest_row_serializer import ManifestColumn
 
 GOOD_HASH = "a" * 64
 

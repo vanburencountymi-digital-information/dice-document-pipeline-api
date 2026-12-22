@@ -11,7 +11,7 @@ POSTGRES_BACKFILL_LOCK_KEY = 0x6C6F63616C626B66
 
 
 class BackfillLocked(Exception):
-    """Another `local_backfill` run holds the lock."""
+    """Another `remediate_manifest_pdfs_local` run holds the lock."""
 
 
 class BackfillLockLost(Exception):
@@ -19,7 +19,7 @@ class BackfillLockLost(Exception):
 
 
 class BackfillLock:
-    """One `local_backfill` run at a time, using a Postgres advisory lock.
+    """One `remediate_manifest_pdfs_local` run at a time, using a Postgres advisory lock.
 
     The lock lives on its own database connection, not Django's default one. The pipeline
     closes the default connection between steps (`drop_connection_if_safe`, DIC-2416), and a
@@ -44,7 +44,7 @@ class BackfillLock:
             raise
         if not acquired:
             connection.close()
-            raise BackfillLocked("Another local_backfill run is already going.")
+            raise BackfillLocked("Another remediate_manifest_pdfs_local run is already going.")
         self._connection = connection
         return self
 

@@ -23,7 +23,7 @@ class FileReadError(AdapterError):
 
 
 class FileReaderAdapter(Adapter):
-    """Base class for how `local_backfill` reads a PDF by its manifest key (from a local
+    """Base class for how `remediate_manifest_pdfs_local` reads a PDF by its manifest key (from a local
     folder or an S3/R2 bucket). Read-only: it never writes to where it reads from."""
 
     def open(self, key: str) -> BinaryIO:

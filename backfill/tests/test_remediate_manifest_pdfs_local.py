@@ -7,13 +7,12 @@ from zoneinfo import ZoneInfo
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 from parameterized import parameterized
 
 from accounts.tests.factories import ServiceAccountFactory
 from backfill.lock import BackfillLocked, BackfillLockLost
-from backfill.management.commands.local_backfill import resolve_stop_at
-from backfill.manifest import ManifestError
+from backfill.manifest.types import ManifestError
 from backfill.services.backfill_service import (
     BackfillSummary,
     LoadResult,
@@ -25,46 +24,8 @@ from backfill.services.backfill_service import (
 from backfill.tests.factories import BackfillRowFactory
 from remediation.hybrid_client import HybridServerNotReady
 
-COMMAND_MODULE = "backfill.management.commands.local_backfill"
+COMMAND_MODULE = "backfill.management.commands.remediate_manifest_pdfs_local"
 MANIFEST_SHA = "a" * 64
-
-
-class ResolveStopAtTests(SimpleTestCase):
-    @parameterized.expand(
-        [
-            ("later_today", "2026-12-21 19:00", "America/Detroit", "2026-12-22 06:30"),
-            ("earlier_time_means_tomorrow", "2026-12-21 05:00", "UTC", "2026-12-21 06:30"),
-            ("same_minute_means_tomorrow", "2026-12-21 06:30", "UTC", "2026-12-22 06:30"),
-            ("start_after_midnight", "2026-12-21 23:50", "UTC", "2026-12-22 06:30"),
-        ]
-    )
-    def test_is_the_next_time_the_clock_shows_that_in_the_zone(
-        self, _name: str, now_local: str, zone: str, expected_local: str
-    ) -> None:
-        tz = ZoneInfo(zone)
-        now = datetime.strptime(now_local, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
-
-        stop_at = resolve_stop_at("06:30", now, tz)
-
-        self.assertEqual(
-            stop_at, datetime.strptime(expected_local, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
-        )
-
-    def test_the_zone_decides_what_the_clock_says(self) -> None:
-        now = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)  # 07:00 in Detroit
-
-        in_detroit = resolve_stop_at("06:30", now, ZoneInfo("America/Detroit"))
-        in_utc = resolve_stop_at("06:30", now, ZoneInfo("UTC"))
-
-        self.assertEqual(in_detroit, datetime(2026, 12, 22, 11, 30, tzinfo=UTC))
-        self.assertEqual(in_utc, datetime(2026, 12, 22, 6, 30, tzinfo=UTC))
-
-    @parameterized.expand(
-        [("words", "soon"), ("hours", "25:00"), ("minutes", "10:75"), ("blank", "")]
-    )
-    def test_a_time_that_is_not_hh_mm_is_refused(self, _name: str, text: str) -> None:
-        with self.assertRaises(CommandError):
-            resolve_stop_at(text, datetime(2026, 12, 21, tzinfo=UTC), ZoneInfo("UTC"))
 
 
 def patch_boundaries(test):
@@ -111,7 +72,7 @@ class LocalBackfillCommandTests(TestCase):
 
     def run_command(self, *extra: str, source: tuple[str, ...] = ("--folder", "/pdfs")) -> str:
         call_command(
-            "local_backfill",
+            "remediate_manifest_pdfs_local",
             "--manifest",
             "/manifests/m.csv",
             "--service-account",
@@ -159,7 +120,7 @@ class LocalBackfillCommandTests(TestCase):
     ) -> None:
         with self.assertRaisesMessage(CommandError, "service account"):
             call_command(
-                "local_backfill",
+                "remediate_manifest_pdfs_local",
                 "--manifest", "/m.csv",
                 "--service-account", "999999",
                 "--folder", "/pdfs",
@@ -198,6 +159,62 @@ class LocalBackfillCommandTests(TestCase):
             include_failed=False,
             before_first_file=ANY,
         )
+
+    @parameterized.expand(
+        [
+            ("later_today", "2026-12-21 19:00", "America/Detroit", "2026-12-22 06:30"),
+            ("earlier_time_means_tomorrow", "2026-12-21 05:00", "UTC", "2026-12-21 06:30"),
+            ("same_minute_means_tomorrow", "2026-12-21 06:30", "UTC", "2026-12-22 06:30"),
+            ("start_after_midnight", "2026-12-21 23:50", "UTC", "2026-12-22 06:30"),
+        ]
+    )
+    @patch_boundaries
+    def test_stop_at_is_the_next_time_the_clock_shows_that_in_the_zone(
+        self, _name: str, now_local: str, zone: str, expected: str, service_cls, *_boundaries
+    ) -> None:
+        configure_service(service_cls)
+        tz = ZoneInfo(zone)
+        now = datetime.strptime(now_local, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+
+        with (
+            override_settings(BACKFILL_TIME_ZONE=zone),
+            patch(f"{COMMAND_MODULE}.timezone.now", return_value=now),
+        ):
+            self.run_command("--stop-at", "06:30")
+
+        self.assertEqual(
+            service_cls.return_value.run.call_args.kwargs["stop_at"],
+            datetime.strptime(expected, "%Y-%m-%d %H:%M").replace(tzinfo=tz),
+        )
+
+    @parameterized.expand(
+        [
+            ("detroit", "America/Detroit", datetime(2026, 12, 22, 11, 30, tzinfo=UTC)),
+            ("utc", "UTC", datetime(2026, 12, 22, 6, 30, tzinfo=UTC)),
+        ]
+    )
+    @patch_boundaries
+    def test_the_zone_setting_decides_what_the_clock_says(
+        self, _name: str, zone: str, expected: datetime, service_cls, *_boundaries
+    ) -> None:
+        configure_service(service_cls)
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)  # 07:00 in Detroit, 12:00 in UTC
+
+        with (
+            override_settings(BACKFILL_TIME_ZONE=zone),
+            patch(f"{COMMAND_MODULE}.timezone.now", return_value=now),
+        ):
+            self.run_command("--stop-at", "06:30")
+
+        self.assertEqual(service_cls.return_value.run.call_args.kwargs["stop_at"], expected)
+
+    @parameterized.expand([("hours", "25:00"), ("minutes", "10:75")])
+    @patch_boundaries
+    def test_a_stop_time_that_is_not_hh_mm_is_refused(
+        self, _name: str, text: str, *_boundaries
+    ) -> None:
+        with self.assertRaisesMessage(CommandError, "--stop-at must be a time like 06:30"):
+            self.run_command("--stop-at", text)
 
     @patch_boundaries
     def test_stop_at_is_passed_as_the_next_such_time_and_printed_with_its_zone(
@@ -347,7 +364,10 @@ class LocalBackfillCommandTests(TestCase):
 
     @parameterized.expand(
         [
-            ("locked", BackfillLocked("Another local_backfill run is already going.")),
+            (
+                "locked",
+                BackfillLocked("Another remediate_manifest_pdfs_local run is already going."),
+            ),
             ("worker_busy", WorkerBusy()),
             ("lock_lost", BackfillLockLost()),
         ]

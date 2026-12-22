@@ -62,7 +62,7 @@ Sends old PDFs through the pipeline on one computer, a batch at a time. It reads
 **Run it**
 
 ```
-python manage.py local_backfill --manifest manifest.csv --service-account 3 --folder /pdfs --limit 20
+python manage.py remediate_manifest_pdfs_local --manifest manifest.csv --service-account 3 --folder /pdfs --limit 20
 ```
 
 | Option | Meaning |
@@ -99,7 +99,7 @@ python manage.py export_backfilled_remediations --service-account 3 --output /ex
 - Files still waiting or running are left out, and listed when it finishes. Finish the backfill first.
 - Every result must come from the same release. If not, it stops and says which releases it found. Run the backfill again on one release.
 - Stop the worker first (`docker compose stop worker`), as for the backfill. The zip is a copy of what was finished when you ran it.
-- It can't run while `local_backfill` is running (exit code 2). Other refusals exit with code 1.
+- It can't run while `remediate_manifest_pdfs_local` is running (exit code 2). Other refusals exit with code 1.
 
 ## Deleting
 

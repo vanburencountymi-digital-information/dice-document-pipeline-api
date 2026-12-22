@@ -1,6 +1,6 @@
 """Writes one service account's finished backfill results to a bundle, one zip file (ADR 0047).
 
-Exit codes: 0 = written, 1 = refused (see the message), 2 = a `local_backfill` run is going.
+Exit codes: 0 = written, 1 = refused (see the message), 2 = a `remediate_manifest_pdfs_local` run is going.
 """
 
 from pathlib import Path
@@ -9,12 +9,11 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils.translation import ngettext
 
-from accounts.models import ServiceAccount
 from backfill.lock import BackfillLocked, BackfillLockLost
+from backfill.management.command_helpers import EXIT_REFUSED, get_service_account
 from backfill.package_versions import OCR_PACKAGE_NAME, installed_version
 from backfill.services.export_service import ExportError, ExportResult, ExportService
 
-EXIT_REFUSED = 1
 EXIT_BUSY = 2
 
 
@@ -45,7 +44,7 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         """Takes: the parsed options. Raises `CommandError` (its `returncode` is the exit code)."""
-        account = self._get_service_account(options["service_account"])
+        account = get_service_account(options["service_account"])
         service = ExportService(ocr_package_version=installed_version(OCR_PACKAGE_NAME))
         try:
             result = service.export(account, options["output"])
@@ -54,16 +53,6 @@ class Command(BaseCommand):
         except (BackfillLocked, BackfillLockLost) as error:
             raise CommandError(str(error), returncode=EXIT_BUSY) from error
         self._print_result(result)
-
-    @staticmethod
-    def _get_service_account(account_id: int) -> ServiceAccount:
-        """Takes: an account id. Returns: the account. Raises `CommandError` if there is none."""
-        try:
-            return ServiceAccount.objects.select_related("organization").get(pk=account_id)
-        except ServiceAccount.DoesNotExist:
-            raise CommandError(
-                f"No service account with id {account_id}.", returncode=EXIT_REFUSED
-            ) from None
 
     def _print_result(self, result: ExportResult) -> None:
         """Takes: what the export made. Prints how many documents, where, and any left out."""

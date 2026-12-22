@@ -17,7 +17,7 @@ from accounts.tests.factories import ServiceAccountFactory
 from backfill.adapters.base import FileReaderAdapter, FileReadError
 from backfill.adapters.local_folder import FolderAdapter
 from backfill.lock import BackfillLock, BackfillLocked, BackfillLockLost
-from backfill.manifest import ManifestError
+from backfill.manifest.types import ManifestError
 from backfill.models import BackfillRow, BackfillRowStatus
 from backfill.services.backfill_service import (
     HASH_MISMATCH_REASON,
