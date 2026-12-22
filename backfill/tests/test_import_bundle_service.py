@@ -24,7 +24,7 @@ from backfill.bundle.types import (
 )
 from backfill.bundle.validator import BundleValidator
 from backfill.import_errors import ImportConflict, ImportRefused
-from backfill.lock import BackfillLock, BackfillLocked
+from backfill.lock import BackfillLock, BackfillLocked, BackfillLockLost
 from backfill.services.import_bundle_service import ImportBundleService
 from backfill.services.types import ImportReport, SkipReason
 from backfill.tests.helpers import BundleBuilder, use_temporary_storage
@@ -487,6 +487,24 @@ class ImportBundleServiceTests(ImportBundleServiceTestCase):
             self.run_import(builder)
 
         self.assertEqual(Remediation.objects.count(), 0)
+
+    def test_a_lost_lock_keeps_the_files_because_another_run_may_be_using_them(self) -> None:
+        class LockLostBeforeTheCommit(BackfillLock):
+            checks = 0
+
+            def assert_held(self) -> None:
+                self.checks += 1
+                if self.checks == 2:  # after the one document's PDFs, before the commit
+                    raise BackfillLockLost("The lock was lost.")
+
+        builder = self.builder()
+        entry = builder.add_document()
+
+        with self.assertRaises(BackfillLockLost):
+            self.run_import(builder, ImportBundleService(lock_factory=LockLostBeforeTheCommit))
+
+        self.assertEqual(Remediation.objects.count(), 0)
+        self.assertTrue(default_storage.exists(self.final_path(entry)))
 
     def test_it_locks_the_accounts_row_the_way_a_submit_does(self) -> None:
         builder = self.builder()

@@ -24,7 +24,7 @@ from backfill.bundle.types import ImportedResult
 from backfill.bundle.validator import BundleValidator, ImportBundle
 from backfill.bundle.zip_reader import ZipReader, ZipReadError
 from backfill.import_errors import ImportConflict, ImportFailed, ImportRefused
-from backfill.lock import BackfillLock
+from backfill.lock import BackfillLock, BackfillLockLost
 from backfill.services.types import ImportPlan, ImportReport, SkippedDocument, SkipReason
 from remediation.models import (
     UNFINISHED_STATUSES,
@@ -162,6 +162,10 @@ class ImportBundleService:
             paths = self._store_all_pdfs(plan, file, service_account, lock, storage_adapter)
             lock.assert_held()
             self._commit(plan, bundle, service_account, paths)
+        except BackfillLockLost:
+            # Another run may now be writing the same final paths, so deleting them could
+            # break that run. A leftover final is harmless: the next import replaces it.
+            raise
         # BaseException, not Exception: an interrupt (Ctrl-C) must also remove the finals this
         # run wrote.
         except BaseException:

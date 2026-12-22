@@ -99,7 +99,30 @@ python manage.py export_backfilled_remediations --service-account 3 --output /ex
 - Files still waiting or running are left out, and listed when it finishes. Finish the backfill first.
 - Every result must come from the same release. If not, it stops and says which releases it found. Run the backfill again on one release.
 - Stop the worker first (`docker compose stop worker`), as for the backfill. The zip is a copy of what was finished when you ran it.
-- It can't run while `remediate_manifest_pdfs_local` is running (exit code 2). Other refusals exit with code 1.
+- It can't run while another backfill command (remediate, export or import) is running (exit code 2). Other refusals exit with code 1.
+
+## Importing results (needs a terminal)
+
+Loads a zip made by the export into staging or prod, as finished results. After that, sending the same PDF to the API returns the result at once, with no new work. Background: [ADR 0048](adrs/0048-import-backfilled-remediations.md).
+
+```
+python manage.py import_backfilled_remediations_from_zip --service-account 3 --bundle /exports/county-a.zip
+```
+
+- `--service-account` must be the account the zip was made for: id, name and organization must all match.
+- The release must match too. Run the import from the same release that made the zip.
+- The zip is checked completely before anything is stored. If anything is wrong, nothing is imported and the message says what.
+- A PDF that already has a result (or a job waiting or running) here is left alone, never replaced. Run the same zip twice and the second run skips everything and exits 0.
+- It is all or nothing. If it fails part-way, it stores nothing.
+- If someone submits one of the files while it runs, it stops and changes nothing. Add `--replan-if-changed` to make it work out again what to load (up to 3 times) instead.
+- Dates are kept from the zip, so the account's submission limit is not used up.
+- Only one backfill command can run at a time.
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, including "everything was skipped". |
+| 1 | The zip or the account was refused, or the import failed. Read the message. |
+| 2 | Another backfill command is running. Wait, then run again. |
 
 ## Deleting
 

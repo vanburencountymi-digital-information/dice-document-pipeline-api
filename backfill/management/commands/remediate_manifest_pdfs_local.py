@@ -21,7 +21,7 @@ from backfill.adapters.base import FileReaderAdapter
 from backfill.adapters.django_storages import S3Adapter
 from backfill.adapters.local_folder import FolderAdapter
 from backfill.lock import BackfillLocked, BackfillLockLost
-from backfill.management.command_helpers import get_service_account
+from backfill.management.command_helpers import EXIT_BUSY, get_service_account
 from backfill.manifest.types import ManifestError
 from backfill.models import BackfillRow
 from backfill.services.backfill_service import (
@@ -34,7 +34,6 @@ from remediation.hybrid_client import HybridServerNotReady, ocr_is_enabled, wait
 
 MAX_FAILURES_LISTED = 20
 EXIT_FAILED = 1
-EXIT_BUSY = 2
 
 
 class Command(BaseCommand):

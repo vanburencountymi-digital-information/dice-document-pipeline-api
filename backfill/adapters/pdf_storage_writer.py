@@ -96,10 +96,10 @@ class PdfStorageWriterAdapter:
                 )
 
     def _copy(self, archive: ZipReader, file: BundleFile, path: str) -> None:
-        """Takes: the open bundle, a PDF in it and a storage path. Stores the PDF there, but
-        only after reading all of it and finding it is still the PDF the manifest describes, so
-        a PDF changed since the checks never reaches storage. Raises `ImportRefused` if it
-        changed."""
+        """Takes: the open bundle, a PDF in it and a storage path. Returns: nothing. Stores the
+        PDF there, but only after reading all of it and finding it is still the PDF the manifest
+        describes, so a PDF changed since the checks never reaches storage. Raises
+        `ImportRefused` if it changed."""
         with tempfile.TemporaryFile() as staged:
             hasher = hash_chunks(archive.chunks(file.path, expected_size=file.size), copy_to=staged)
             if hasher.sha256 != file.sha256 or hasher.size != file.size:

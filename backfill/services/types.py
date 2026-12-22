@@ -1,5 +1,5 @@
 """What the import plans and reports (ADR 0048): plain containers, with no behaviour of their
-own. `import_bundle_service.py` makes them; the `import_backfilled_remediations` command
+own. `import_bundle_service.py` makes them; the `import_backfilled_remediations_from_zip` command
 prints them."""
 
 import enum

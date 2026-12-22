@@ -14,7 +14,7 @@ POSTGRES_BACKFILL_LOCK_KEY = 0x6C6F63616C626B66
 LOCKING_COMMANDS = (
     "remediate_manifest_pdfs_local",
     "export_backfilled_remediations",
-    "import_backfilled_remediations",
+    "import_backfilled_remediations_from_zip",
 )
 LOCKED_MESSAGE = (
     f"Another backfill run ({', '.join(LOCKING_COMMANDS[:-1])} or {LOCKING_COMMANDS[-1]}) "

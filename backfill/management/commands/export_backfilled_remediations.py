@@ -7,25 +7,22 @@ from pathlib import Path
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.utils.translation import ngettext
 
 from backfill.lock import BackfillLocked, BackfillLockLost
-from backfill.management.command_helpers import EXIT_REFUSED, get_service_account
+from backfill.management.command_helpers import (
+    EXIT_BUSY,
+    EXIT_REFUSED,
+    document_label,
+    get_service_account,
+)
 from backfill.package_versions import OCR_PACKAGE_NAME, installed_version
 from backfill.services.export_service import ExportError, ExportResult, ExportService
-
-EXIT_BUSY = 2
-
-
-def _document_label(count: int) -> str:
-    """Takes: a number. Returns: "1 document" or "N documents"."""
-    return ngettext("%(count)d document", "%(count)d documents", count) % {"count": count}
 
 
 class Command(BaseCommand):
     help = (
         "Writes one service account's finished results from this computer's database and "
-        "storage into one zip file, for import_backfilled_remediations (ADR 0047)."
+        "storage into one zip file, for import_backfilled_remediations_from_zip (ADR 0047)."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -57,10 +54,10 @@ class Command(BaseCommand):
     def _print_result(self, result: ExportResult) -> None:
         """Takes: what the export made. Prints how many documents, where, and any left out."""
         write = self.stdout.write
-        write(f"Exported {_document_label(result.exported)} to {result.output}.")
+        write(f"Exported {document_label(result.exported)} to {result.output}.")
         if result.skipped_unfinished:
             write(
-                f"{_document_label(len(result.skipped_unfinished))} were not finished, so they "
+                f"{document_label(len(result.skipped_unfinished))} were not finished, so they "
                 "are not in the bundle:"
             )
             for content_hash, status in result.skipped_unfinished:

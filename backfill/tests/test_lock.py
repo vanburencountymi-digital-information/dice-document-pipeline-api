@@ -17,7 +17,7 @@ class BackfillLockTests(TestCase):
         for command in (
             "remediate_manifest_pdfs_local",
             "export_backfilled_remediations",
-            "import_backfilled_remediations",
+            "import_backfilled_remediations_from_zip",
         ):
             self.assertIn(command, str(raised.exception))
 
