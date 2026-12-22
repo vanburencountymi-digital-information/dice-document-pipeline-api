@@ -15,11 +15,7 @@ from django.test import TestCase, override_settings
 from parameterized import parameterized
 
 from accounts.tests.factories import ServiceAccountFactory
-from backfill.export_format import (
-    BUNDLE_FORMAT_VERSION,
-    BundleMember,
-    FileRole,
-)
+from backfill.bundle.layout import BUNDLE_FORMAT_VERSION, BundleMember, FileRole
 from backfill.lock import BackfillLock, BackfillLocked, BackfillLockLost
 from backfill.services.export_service import ExportError, ExportService
 from backfill.tests.factories import ExportableRemediationFactory

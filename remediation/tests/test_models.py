@@ -3,7 +3,13 @@ from __future__ import annotations
 from django.test import SimpleTestCase, TestCase
 from parameterized import parameterized
 
-from remediation.models import PipelineConfig, Remediation
+from remediation.models import (
+    SHA256_HEX,
+    SHA256_HEX_LENGTH,
+    PipelineConfig,
+    Remediation,
+    RemediationSource,
+)
 from remediation.tests.factories import PipelineConfigFactory, RemediationFactory
 
 
@@ -12,6 +18,19 @@ class RemediationTests(TestCase):
         remediation = RemediationFactory()
 
         self.assertEqual(remediation.pipeline_version, "")
+
+    def test_source_defaults_to_api(self) -> None:
+        remediation = RemediationFactory()
+
+        remediation.refresh_from_db()
+        self.assertEqual(remediation.source, RemediationSource.API)
+
+    def test_source_can_be_bulk_import(self) -> None:
+        remediation = RemediationFactory(source=RemediationSource.BULK_IMPORT)
+
+        remediation.refresh_from_db()
+        # The literal on purpose: it is the value stored in the database, which must not change.
+        self.assertEqual(remediation.source, "bulk_import")
 
 
 class PipelineConfigTests(TestCase):
@@ -40,3 +59,11 @@ class RemediationIsFinishedTests(SimpleTestCase):
     )
     def test_only_a_finished_status_counts(self, status: str, expected: bool) -> None:
         self.assertIs(Remediation(status=status).is_finished, expected)
+
+
+class Sha256PatternTests(SimpleTestCase):
+    def test_it_matches_exactly_a_sha256_in_hex(self) -> None:
+        self.assertTrue(SHA256_HEX.fullmatch("a" * SHA256_HEX_LENGTH))
+        self.assertTrue(SHA256_HEX.fullmatch("A" * SHA256_HEX_LENGTH))
+        self.assertFalse(SHA256_HEX.fullmatch("a" * (SHA256_HEX_LENGTH + 1)))
+        self.assertFalse(SHA256_HEX.fullmatch("g" * SHA256_HEX_LENGTH))

@@ -13,7 +13,8 @@ from django.utils import timezone
 from accounts.models import ServiceAccount
 from backfill.adapters.base import FileReaderAdapter, FileReadError
 from backfill.lock import BackfillLock
-from backfill.manifest import Manifest, ManifestError, parse_manifest
+from backfill.manifest.parse_manifest import parse_manifest
+from backfill.manifest.types import Manifest, ManifestError
 from backfill.models import BackfillRow, BackfillRowStatus
 from remediation.models import Remediation
 from remediation.services.remediation_service import RemediationService

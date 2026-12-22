@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterable
 from uuid import uuid4
 
@@ -16,6 +17,14 @@ class JobStatus(models.TextChoices):
     SKIPPED = "skipped", "Skipped"
 
 
+class RemediationSource(models.TextChoices):
+    """How an attempt came to exist."""
+
+    API = "api", "API submit"
+    # Loaded from an export bundle made on another computer (ADR 0048).
+    BULK_IMPORT = "bulk_import", "Bulk import"
+
+
 # Every status a job can end in — see ADR 0024.
 FINISHED_STATUSES = (
     JobStatus.COMPLIANT,
@@ -30,6 +39,13 @@ UNFINISHED_STATUSES = (JobStatus.QUEUED, JobStatus.RUNNING)
 # one table can't be too long for another (other apps store these values too).
 URI_MAX_LENGTH = 500
 SHA256_HEX_LENGTH = 64
+# A SHA-256 in hex, either case (the stored hash is lowercase).
+SHA256_HEX = re.compile(rf"[0-9a-fA-F]{{{SHA256_HEX_LENGTH}}}")
+# Longest `original_filename`, and the longest file name a manifest or bundle may give.
+FILENAME_MAX_LENGTH = 255
+# Longest release or tool version stored (`pipeline_version`, `verapdf_version`), and accepted
+# from an export bundle.
+VERSION_MAX_LENGTH = 20
 
 
 class Remediation(models.Model):
@@ -49,13 +65,16 @@ class Remediation(models.Model):
 
     source_pdf_uri = models.CharField(max_length=URI_MAX_LENGTH)
     content_hash = models.CharField(max_length=SHA256_HEX_LENGTH)
-    original_filename = models.CharField(max_length=255, default="", blank=True)
+    original_filename = models.CharField(max_length=FILENAME_MAX_LENGTH, default="", blank=True)
     error = models.TextField(blank=True)
     final_output_uri = models.CharField(max_length=URI_MAX_LENGTH, blank=True, default="")
     # `settings.PIPELINE_VERSION` at creation time (ADR 0012) — the git tag this attempt's
     # pipeline logic actually ran under. Lets a retry decide whether a NONCOMPLIANT or ERROR
     # attempt is worth re-running: see `PipelineConfig.retry_floor_version` and ADR 0014.
-    pipeline_version = models.CharField(max_length=20, blank=True)
+    pipeline_version = models.CharField(max_length=VERSION_MAX_LENGTH, blank=True)
+    source = models.CharField(
+        max_length=20, choices=RemediationSource.choices, default=RemediationSource.API
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     # When this attempt was last queued *again* because its task looked lost (see
@@ -148,7 +167,7 @@ class VerificationResult(models.Model):
     # classification table is reviewed against one version at a time
     # (`BUILT_AGAINST_VERAPDF_VERSION`); this is how an old row stays traceable to what
     # actually ran even after that table moves on to a newer version.
-    verapdf_version = models.CharField(max_length=20, blank=True)
+    verapdf_version = models.CharField(max_length=VERSION_MAX_LENGTH, blank=True)
     # List of `remediation.verification_types.FailedRuleDict` dicts (simplify_vera_printouts) —
     # replaces the raw veraPDF XML report that used to be dumped verbatim into
     # `Remediation.error`. `severity` inside each dict is a `Severity.value` string (JSON has

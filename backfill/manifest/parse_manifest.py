@@ -1,34 +1,12 @@
+"""Parses and checks a manifest CSV, rejecting a bad file whole before anything is stored."""
+
 import csv
 import hashlib
 import io
-from dataclasses import dataclass
 
-from backfill.serializers import ManifestColumn, ManifestRowSerializer
-
-# One round of fixing the file should be enough, but a wrong file should not print thousands.
-MAX_REPORTED_PROBLEMS = 10
-
-
-class ManifestError(Exception):
-    """The manifest cannot be loaded. The message is plain English, with row numbers."""
-
-
-@dataclass(frozen=True)
-class ManifestRow:
-    """A checked row. The fields are the `BackfillRow` fields they are stored in."""
-
-    sequence: int
-    file_source_key: str
-    external_attachment_id: str
-    content_hash: str
-
-
-@dataclass(frozen=True)
-class Manifest:
-    """A checked manifest: the file's own SHA-256 (its identity) and its rows in file order."""
-
-    manifest_sha256: str
-    rows: tuple[ManifestRow, ...]
+from backfill.format_problem_list import cap_problems
+from backfill.manifest.types import Manifest, ManifestError, ManifestRow
+from backfill.serializers.manifest_row_serializer import ManifestColumn, ManifestRowSerializer
 
 
 def parse_manifest(data: bytes) -> Manifest:
@@ -74,10 +52,7 @@ def parse_manifest(data: bytes) -> Manifest:
     if not rows and not problems:
         raise ManifestError("The manifest has no rows.")
     if problems:
-        shown = problems[:MAX_REPORTED_PROBLEMS]
-        if len(problems) > len(shown):
-            shown.append(f"...and {len(problems) - len(shown)} more problems.")
-        raise ManifestError("\n".join(shown))
+        raise ManifestError("\n".join(cap_problems(problems)))
     return Manifest(manifest_sha256=hashlib.sha256(data).hexdigest(), rows=tuple(rows))
 
 

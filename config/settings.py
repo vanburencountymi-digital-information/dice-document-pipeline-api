@@ -228,7 +228,7 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 
-# `manage.py local_backfill --s3` (DIC-3165, ADR 0046). The bucket the PDFs are read FROM (the
+# `manage.py remediate_manifest_pdfs_local --s3` (DIC-3165, ADR 0046). The bucket the PDFs are read FROM (the
 # WordPress site's), not the pipeline's `S3_*` bucket above. It has its own read-only key, for
 # that job only. Environment only, with no fallback to the `S3_*` keys. Unset means the command
 # refuses to read from S3.
@@ -239,7 +239,7 @@ BACKFILL_S3_SECRET_KEY = env.str("BACKFILL_S3_SECRET_KEY", default="")
 # Optional; boto's defaults apply when empty. R2 and Garage need "path" addressing.
 BACKFILL_S3_REGION_NAME = env.str("BACKFILL_S3_REGION_NAME", default="")
 BACKFILL_S3_ADDRESSING_STYLE = env.str("BACKFILL_S3_ADDRESSING_STYLE", default="")
-# The clock `local_backfill --stop-at HH:MM` is read in (a name like "America/Detroit").
+# The clock `remediate_manifest_pdfs_local --stop-at HH:MM` is read in (a name like "America/Detroit").
 # The container runs in UTC, so without this "06:30" would mean 06:30 UTC.
 BACKFILL_TIME_ZONE = env.str("BACKFILL_TIME_ZONE", default=TIME_ZONE)
 

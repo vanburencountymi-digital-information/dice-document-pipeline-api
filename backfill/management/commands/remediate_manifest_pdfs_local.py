@@ -21,7 +21,8 @@ from backfill.adapters.base import FileReaderAdapter
 from backfill.adapters.django_storages import S3Adapter
 from backfill.adapters.local_folder import FolderAdapter
 from backfill.lock import BackfillLocked, BackfillLockLost
-from backfill.manifest import ManifestError
+from backfill.management.command_helpers import EXIT_BUSY, get_service_account
+from backfill.manifest.types import ManifestError
 from backfill.models import BackfillRow
 from backfill.services.backfill_service import (
     BackfillService,
@@ -33,27 +34,6 @@ from remediation.hybrid_client import HybridServerNotReady, ocr_is_enabled, wait
 
 MAX_FAILURES_LISTED = 20
 EXIT_FAILED = 1
-EXIT_BUSY = 2
-
-
-def _count_label(count: int) -> str:
-    """Takes: a number. Returns: "1 file" or "N files"."""
-    return ngettext("%(count)d file", "%(count)d files", count) % {"count": count}
-
-
-def resolve_stop_at(text: str, now: datetime, zone: tzinfo) -> datetime:
-    """Takes: a clock time "HH:MM", the current time and the zone that clock is in.
-    Returns: the next moment that clock shows that time, so "06:30" given at 7 pm means
-    tomorrow morning. Raises `CommandError` if the text is not a time."""
-    try:
-        wanted = datetime.strptime(text, "%H:%M")
-    except ValueError:
-        raise CommandError(f"--stop-at must be a time like 06:30 (HH:MM), not {text!r}.") from None
-    local_now = now.astimezone(zone)
-    candidate = local_now.replace(hour=wanted.hour, minute=wanted.minute, second=0, microsecond=0)
-    if candidate <= local_now:
-        candidate += timedelta(days=1)
-    return candidate
 
 
 class Command(BaseCommand):
@@ -91,11 +71,13 @@ class Command(BaseCommand):
         """Takes: the parsed options. Checks all of them before anything is loaded, so a typo
         costs nothing, then loads and runs (or previews). Raises `CommandError`; its
         `returncode` is the exit code (see the module docstring)."""
-        account = self._get_service_account(options["service_account"])
+        account = get_service_account(options["service_account"])
         limit = self._parse_limit(options["limit"])
         stop_at = None
         if options["stop_at"]:
-            stop_at = resolve_stop_at(options["stop_at"], timezone.now(), self._get_stop_zone())
+            stop_at = self._resolve_stop_at(
+                options["stop_at"], timezone.now(), self._get_stop_zone()
+            )
         reader = self._build_reader(options)
         service = BackfillService(reader)
         manifest = options["manifest"]
@@ -126,10 +108,10 @@ class Command(BaseCommand):
         loaded = service.load_manifest(manifest, account)
         if loaded.manifest_already_in_database:
             self.stdout.write(
-                f"Manifest already loaded ({_count_label(loaded.row_count)}). Carrying on."
+                f"Manifest already loaded ({self._count_label(loaded.row_count)}). Carrying on."
             )
         else:
-            self.stdout.write(f"Manifest loaded: {_count_label(loaded.row_count)}.")
+            self.stdout.write(f"Manifest loaded: {self._count_label(loaded.row_count)}.")
         if stop_at is not None:
             self.stdout.write(f"Will not start a new file after {stop_at:%Y-%m-%d %H:%M %Z}.")
 
@@ -144,7 +126,7 @@ class Command(BaseCommand):
         self._print_failures(service.failed_rows(loaded.manifest_sha256))
         if result.failed:
             raise CommandError(
-                f"{_count_label(result.failed)} failed in this run (listed above). "
+                f"{self._count_label(result.failed)} failed in this run (listed above). "
                 "Fix the cause, then run again with --retry-failed.",
                 returncode=EXIT_FAILED,
             )
@@ -157,9 +139,9 @@ class Command(BaseCommand):
         preview = service.preview(manifest, limit=limit, include_failed=include_failed)
         loaded_text = "already loaded" if preview.manifest_already_in_database else "not loaded yet"
         self.stdout.write(
-            f"Dry run: nothing was changed. The manifest has {_count_label(preview.row_count)} ({loaded_text})."
+            f"Dry run: nothing was changed. The manifest has {self._count_label(preview.row_count)} ({loaded_text})."
         )
-        self.stdout.write(f"The next run would take {_count_label(len(preview.next_files))}:")
+        self.stdout.write(f"The next run would take {self._count_label(len(preview.next_files))}:")
         for sequence, key in preview.next_files:
             self.stdout.write(f"  {sequence}: {key}")
 
@@ -180,7 +162,7 @@ class Command(BaseCommand):
         """Takes: this run's result and the manifest's totals. Prints them in plain English."""
         write = self.stdout.write
         write(
-            f"This run: {_count_label(result.processed)} processed ({result.done} done, {result.failed} failed)."
+            f"This run: {self._count_label(result.processed)} processed ({result.done} done, {result.failed} failed)."
         )
         write(f"It stopped because: {result.stopped_because.label}.")
         write(f"Overall: {summary.done} done, {summary.failed} failed, {summary.left} left.")
@@ -204,14 +186,6 @@ class Command(BaseCommand):
             self.stdout.write(f"  ...and {len(rows) - MAX_FAILURES_LISTED} more.")
 
     @staticmethod
-    def _get_service_account(account_id: int) -> ServiceAccount:
-        """Takes: an id. Returns: that account. Raises `CommandError` if there is none."""
-        try:
-            return ServiceAccount.objects.get(pk=account_id)
-        except ServiceAccount.DoesNotExist:
-            raise CommandError(f"There is no service account with id {account_id}.") from None
-
-    @staticmethod
     def _parse_limit(text: str | None) -> int | None:
         """Takes: the `--limit` text. Returns: it as a number, or None for "no limit".
         Raises `CommandError` unless it is a whole number of 1 or more."""
@@ -220,6 +194,30 @@ class Command(BaseCommand):
         if not text.isdecimal() or int(text) < 1:
             raise CommandError("--limit must be a whole number of 1 or more.")
         return int(text)
+
+    @staticmethod
+    def _count_label(count: int) -> str:
+        """Takes: a number. Returns: "1 file" or "N files"."""
+        return ngettext("%(count)d file", "%(count)d files", count) % {"count": count}
+
+    @staticmethod
+    def _resolve_stop_at(text: str, now: datetime, zone: tzinfo) -> datetime:
+        """Takes: a clock time "HH:MM", the current time and the zone that clock is in.
+        Returns: the next moment that clock shows that time, so "06:30" given at 7 pm means
+        tomorrow morning. Raises `CommandError` if the text is not a time."""
+        try:
+            wanted = datetime.strptime(text, "%H:%M")
+        except ValueError:
+            raise CommandError(
+                f"--stop-at must be a time like 06:30 (HH:MM), not {text!r}."
+            ) from None
+        local_now = now.astimezone(zone)
+        candidate = local_now.replace(
+            hour=wanted.hour, minute=wanted.minute, second=0, microsecond=0
+        )
+        if candidate <= local_now:
+            candidate += timedelta(days=1)
+        return candidate
 
     @staticmethod
     def _get_stop_zone() -> ZoneInfo:

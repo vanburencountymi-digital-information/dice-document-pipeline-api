@@ -76,3 +76,9 @@ class RemediationAdminTests(TestCase):
         request = RequestFactory().get("/admin/")
 
         self.assertFalse(admin.has_add_permission(request))
+
+    def test_source_cannot_be_edited(self) -> None:
+        # `source` records where a row came from (ADR 0048), so staff must not relabel it.
+        admin = RemediationAdmin(Remediation, AdminSite())
+
+        self.assertIn("source", admin.readonly_fields)

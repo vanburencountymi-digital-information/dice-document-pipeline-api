@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import zipfile
@@ -12,23 +11,14 @@ from django.core.files.storage import Storage, default_storage
 from django.utils import timezone
 
 from accounts.models import ServiceAccount
-from backfill.export_format import (
-    BUNDLE_FILE_MODE,
-    PARTIAL_SUFFIX,
-    BundleFile,
-    BundleManifest,
-    BundleMember,
-    BundleVersions,
-    ExportedResult,
-    FileRole,
-)
+from backfill.bundle.layout import BUNDLE_FILE_MODE, PARTIAL_SUFFIX, BundleMember, FileRole
+from backfill.bundle.types import BundleFile, BundleManifest, BundleVersions, ExportedResult
+from backfill.chunk_hasher import COPY_CHUNK_BYTES, hash_chunks
 from backfill.lock import BackfillLock
-from backfill.serializers import ExportManifestSerializer
+from backfill.serializers.export_bundle_serializer import ExportBundleSerializer
 from common.db import repeatable_read_snapshot
 from remediation.models import Remediation
 from remediation.services.remediation_service import RemediationService
-
-COPY_CHUNK_BYTES = 1024 * 1024
 
 
 class ExportError(Exception):
@@ -75,7 +65,7 @@ class ExportService:
         """Takes: an account and the path of a zip file that does not exist yet. Returns: what
         was written.
 
-        Takes the backfill lock, so it cannot run beside `local_backfill` (`BackfillLocked`).
+        Takes the backfill lock, so it cannot run beside `remediate_manifest_pdfs_local` (`BackfillLocked`).
         The zip is built as `<output>.partial` and renamed when whole, so nothing that looks
         finished is ever half-written. Raises `ExportError`, leaving no bundle, if there is
         nothing finished to export, a result ran under another pipeline version, a stored PDF is
@@ -144,7 +134,7 @@ class ExportService:
                 # must be a whole zip, not a short one.
                 target.flush()
                 os.fsync(target.fileno())
-            # Last checks, right before the rename: a lost lock means `local_backfill` may have
+            # Last checks, right before the rename: a lost lock means `remediate_manifest_pdfs_local` may have
             # run since we read, and `rename` would silently replace a file made meanwhile.
             lock.assert_held()
             self._refuse_existing(output, None)
@@ -212,14 +202,14 @@ class ExportService:
         """Takes: the account, the finished rows, how many unfinished documents were left out,
         the zip being written, and the held lock. Copies each PDF in, then writes the manifest
         last, so a zip with a manifest is a whole one.
-        Raises `BackfillLockLost` if the lock is lost part-way (`local_backfill` could then run)."""
+        Raises `BackfillLockLost` if the lock is lost part-way (`remediate_manifest_pdfs_local` could then run)."""
         results: list[ExportedResult] = []
         for remediation in finished:
             lock.assert_held()
             results.append(ExportedResult(remediation, self._copy_result_pdfs(remediation, bundle)))
 
         manifest = self._build_manifest(service_account, results, unfinished_count)
-        content = ExportManifestSerializer(manifest).data
+        content = ExportBundleSerializer(manifest).data
         bundle.writestr(
             self._member_info(BundleMember.MANIFEST, zipfile.ZIP_DEFLATED),
             json.dumps(content, indent=2).encode("utf-8"),
@@ -292,14 +282,12 @@ class ExportService:
         """Takes: a result, a storage location, which PDF it is and the zip being written.
         Copies the file in chunks, so a large PDF is never held whole in memory.
         Returns: its entry. Raises `ExportError` if storage has no such file."""
-        path = f"{BundleMember.FILES_DIR}/{remediation.id}/{role.filename}"
+        path = role.member_path(remediation.id)
         try:
             source = self._storage.open(uri, "rb")
         except FileNotFoundError:
             # Only the storage read says "missing"; a problem writing here is a different error.
             raise ExportError(f"A stored PDF for result {remediation.id} is missing.") from None
-        hasher = hashlib.sha256()
-        size = 0
         # `force_zip64`: the size is not known up front, and a PDF over 4 GB must still fit.
         with (
             source,
@@ -307,8 +295,5 @@ class ExportService:
                 self._member_info(path, zipfile.ZIP_STORED), "w", force_zip64=True
             ) as target,
         ):
-            for chunk in source.chunks(COPY_CHUNK_BYTES):
-                hasher.update(chunk)
-                target.write(chunk)
-                size += len(chunk)
-        return BundleFile(path, hasher.hexdigest(), size)
+            hasher = hash_chunks(source.chunks(COPY_CHUNK_BYTES), copy_to=target)
+        return BundleFile(path, hasher.sha256, hasher.size)

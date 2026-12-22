@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Count, Min
 from django.urls import reverse
 from django.utils import timezone
@@ -16,6 +16,7 @@ from packaging.version import InvalidVersion, Version
 
 from accounts.models import ServiceAccount
 from common.db import retry_on_lost_connection
+from remediation.build_storage_paths import build_original_path
 from remediation.models import (
     UNFINISHED_STATUSES,
     JobStatus,
@@ -91,7 +92,9 @@ class RemediationService:
         called only when a new attempt is about to be made (never when an existing one is
         reused), inside this method's transaction. The submit view passes the account's limit
         check here, so a resubmit of a file already accepted is never turned away for being
-        over the limit. If it raises, nothing is made.
+        over the limit. If it raises, nothing is made. When a new attempt is about to be made,
+        the account's row is locked first (`lock_account`), so a submit and a bulk import
+        (ADR 0048) take turns.
 
         Returns `(remediation, created)` — `created` is `False` when an existing attempt
         is reused as-is.
@@ -107,13 +110,16 @@ class RemediationService:
             if reusable is not None:
                 return reusable, False
 
+            # Locked even when there is no limit check, so a submit and a bulk import (ADR 0048)
+            # take turns. A submit that only reused an attempt never gets here, so it never waits.
+            self.lock_account(service_account)
             if before_create is not None:
                 before_create()
-                # The hook may have waited for the account's lock while another request made
-                # this very attempt, so look again before making a second one.
-                reusable = self._reusable_attempt(service_account, content_hash, force=force)
-                if reusable is not None:
-                    return reusable, False
+            # Waiting for the lock may have let another request (or an import) make this very
+            # attempt, so look again before making a second one.
+            reusable = self._reusable_attempt(service_account, content_hash, force=force)
+            if reusable is not None:
+                return reusable, False
 
             original_path = self._store_original(
                 service_account, content_hash, original_filename, uploaded_file
@@ -167,7 +173,7 @@ class RemediationService:
         # deterministic, so the same original document never occupies more than one path even
         # on retry (ADR 0014): `default_storage.exists()` below just finds it already there
         # and skips re-saving the original.
-        original_path = f"remediations/{service_account.id}/{content_hash}/{original_filename}"
+        original_path = build_original_path(service_account.id, content_hash, original_filename)
         if not default_storage.exists(original_path):
             default_storage.save(original_path, uploaded_file)
         return original_path
@@ -247,6 +253,13 @@ class RemediationService:
             remediation.last_enqueued_at = now
         return bool(claimed)
 
+    def lock_account(self, service_account: ServiceAccount) -> None:
+        """Takes: an account. Returns: nothing. Locks the account's row until the caller's
+        transaction ends (ADR 0031), so work that counts or adds the account's attempts takes
+        turns: a submit and a bulk import lock the same row through here. Must be called inside
+        `transaction.atomic()`."""
+        ServiceAccount.objects.select_for_update().get(pk=service_account.pk)
+
     def recent_submissions(
         self, service_account: ServiceAccount, window_seconds: int, *, lock: bool = False
     ) -> SubmissionUsage:
@@ -258,7 +271,7 @@ class RemediationService:
         Returns: how many attempts, and when the oldest was made (None if there are none).
         """
         if lock:
-            ServiceAccount.objects.select_for_update().get(pk=service_account.pk)
+            self.lock_account(service_account)
         since = timezone.now() - timedelta(seconds=window_seconds)
         usage = Remediation.objects.filter(
             service_account=service_account, created_at__gte=since
@@ -291,14 +304,27 @@ class RemediationService:
             .first()
         )
 
-    def latest_attempts_with_results(self, service_account: ServiceAccount) -> list[Remediation]:
-        """Takes: an account. Returns: its latest attempt for each document, whatever its
-        status, with steps, verification results and score already loaded.
-        "Latest" is the same attempt `latest_for_document` returns, ties included."""
-        return list(
+    def _latest_per_document(self, service_account: ServiceAccount) -> models.QuerySet[Remediation]:
+        """Takes: an account. Returns: a query for its latest attempt of each document: the one
+        `latest_for_document` returns, ties included. Both order by `LATEST_ATTEMPT_ORDER`, and a
+        test checks they agree."""
+        return (
             Remediation.objects.filter(service_account=service_account)
             .order_by("content_hash", *LATEST_ATTEMPT_ORDER)
             .distinct("content_hash")
+        )
+
+    def latest_attempts_by_hash(self, service_account: ServiceAccount) -> dict[str, Remediation]:
+        """Takes: an account. Returns: its latest attempt for each document, by content hash,
+        with only `id` and `status` loaded."""
+        attempts = self._latest_per_document(service_account).only("id", "content_hash", "status")
+        return {attempt.content_hash: attempt for attempt in attempts}
+
+    def latest_attempts_with_results(self, service_account: ServiceAccount) -> list[Remediation]:
+        """Takes: an account. Returns: its latest attempt for each document, whatever its
+        status, with steps, verification results and score already loaded."""
+        return list(
+            self._latest_per_document(service_account)
             .select_related("score")
             .prefetch_related("artifacts", "verification_results")
         )

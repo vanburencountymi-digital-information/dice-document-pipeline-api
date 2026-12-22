@@ -10,6 +10,17 @@ class BackfillLockTests(TestCase):
         with BackfillLock(), self.assertRaises(BackfillLocked):
             BackfillLock().__enter__()
 
+    def test_the_refusal_names_every_command_that_takes_the_lock(self) -> None:
+        with BackfillLock(), self.assertRaises(BackfillLocked) as raised:
+            BackfillLock().__enter__()
+
+        for command in (
+            "remediate_manifest_pdfs_local",
+            "export_backfilled_remediations_to_zip",
+            "import_backfilled_remediations_from_zip",
+        ):
+            self.assertIn(command, str(raised.exception))
+
     def test_the_lock_is_free_again_after_the_block_ends(self) -> None:
         with BackfillLock():
             pass
