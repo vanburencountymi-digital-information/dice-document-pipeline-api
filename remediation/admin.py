@@ -53,6 +53,7 @@ class RemediationAdmin(admin.ModelAdmin):
         "original_filename",
         "error",
         "pipeline_version",
+        "source",
         "created_at",
         "started_at",
         "completed_at",

@@ -16,6 +16,14 @@ class JobStatus(models.TextChoices):
     SKIPPED = "skipped", "Skipped"
 
 
+class RemediationSource(models.TextChoices):
+    """How an attempt came to exist."""
+
+    API = "api", "API submit"
+    # Loaded from an export bundle made on another computer (ADR 0048).
+    BULK_IMPORT = "bulk_import", "Bulk import"
+
+
 # Every status a job can end in — see ADR 0024.
 FINISHED_STATUSES = (
     JobStatus.COMPLIANT,
@@ -56,6 +64,9 @@ class Remediation(models.Model):
     # pipeline logic actually ran under. Lets a retry decide whether a NONCOMPLIANT or ERROR
     # attempt is worth re-running: see `PipelineConfig.retry_floor_version` and ADR 0014.
     pipeline_version = models.CharField(max_length=20, blank=True)
+    source = models.CharField(
+        max_length=20, choices=RemediationSource.choices, default=RemediationSource.API
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     # When this attempt was last queued *again* because its task looked lost (see

@@ -3,7 +3,7 @@ from __future__ import annotations
 from django.test import SimpleTestCase, TestCase
 from parameterized import parameterized
 
-from remediation.models import PipelineConfig, Remediation
+from remediation.models import PipelineConfig, Remediation, RemediationSource
 from remediation.tests.factories import PipelineConfigFactory, RemediationFactory
 
 
@@ -12,6 +12,19 @@ class RemediationTests(TestCase):
         remediation = RemediationFactory()
 
         self.assertEqual(remediation.pipeline_version, "")
+
+    def test_source_defaults_to_api(self) -> None:
+        remediation = RemediationFactory()
+
+        remediation.refresh_from_db()
+        self.assertEqual(remediation.source, RemediationSource.API)
+
+    def test_source_can_be_bulk_import(self) -> None:
+        remediation = RemediationFactory(source=RemediationSource.BULK_IMPORT)
+
+        remediation.refresh_from_db()
+        # The literal on purpose: it is the value stored in the database, which must not change.
+        self.assertEqual(remediation.source, "bulk_import")
 
 
 class PipelineConfigTests(TestCase):
