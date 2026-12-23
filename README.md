@@ -110,7 +110,7 @@ If all steps are enabled via environment variable, a document upload runs throug
 4. `MetadataService` → Fix metadata (pikepdf) — `MarkInfo`/`Lang`/title/tab-order
 5. `LinkService` → Tag links (pikepdf)
 6. `AltTextService` → Alt text (Claude Vision)
-7. `ScoringService` → Heuristic compliance score, non-blocking (pikepdf/PyMuPDF)
+7. `ContentCheckService` → List vague link text for a person to check; never stops the pipeline (pikepdf)
 8. `PostCheckService` → Verify with veraPDF
 
 
