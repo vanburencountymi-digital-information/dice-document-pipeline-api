@@ -423,7 +423,8 @@ class BundleValidatorReadsWhatTheExportWritesTests(TestCase):
         ExportService(ocr_package_version="2.6.0", now=lambda: NOW).export(account, output)
 
         with output.open("rb") as file:
-            bundle = make_validator().validate(file, account)
+            # The exported rows carry the real time, so the fixed NOW would call them future.
+            bundle = BundleValidator(pipeline_version=PIPELINE).validate(file, account)
 
         by_id = {result.remediation.id: result for result in bundle.results}
         self.assertEqual(set(by_id), {done.id, failed.id})
