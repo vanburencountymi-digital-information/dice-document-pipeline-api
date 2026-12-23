@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.19.1 (2026-12-23)
+
+### Bug Fixes
+
+- Upgrade Django to 6.0.11 and certifi to 2026.10.18 (DIC-3507, DIC-3508)
+  ([#63](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/63),
+  [`543b721`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/543b7211b353437c35782ae3d5243a331f3aed16))
+
+
 ## v5.19.0 (2026-12-23)
 
 ### Features
