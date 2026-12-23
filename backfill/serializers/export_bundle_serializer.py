@@ -8,7 +8,7 @@ from backfill.bundle.types import BundleFile, BundleManifest, BundleVersions, Ex
 from remediation.models import (
     Remediation,
     RemediationArtifact,
-    RemediationScore,
+    RemediationContentCheck,
     VerificationResult,
 )
 
@@ -41,12 +41,12 @@ class ExportVerificationResultSerializer(serializers.ModelSerializer[Verificatio
         fields = ["step", "is_compliant", "verapdf_version", "failed_rules", "created_at"]
 
 
-class ExportScoreSerializer(serializers.ModelSerializer[RemediationScore]):
-    """The score of an exported document."""
+class ExportContentCheckSerializer(serializers.ModelSerializer[RemediationContentCheck]):
+    """The content check of an exported document."""
 
     class Meta:
-        model = RemediationScore
-        fields = ["score", "grade", "manual_review_items", "created_at"]
+        model = RemediationContentCheck
+        fields = ["manual_review_items", "created_at"]
 
 
 class ExportFileSerializer(serializers.Serializer[BundleFile]):
@@ -64,8 +64,8 @@ class ExportRemediationSerializer(serializers.ModelSerializer[Remediation]):
 
     artifacts = ExportArtifactSerializer(many=True, read_only=True)
     verification_results = ExportVerificationResultSerializer(many=True, read_only=True)
-    # A document with no score has no row; the field then reads as None.
-    score = ExportScoreSerializer(read_only=True)
+    # A document with no content check has no row; the field then reads as None.
+    content_check = ExportContentCheckSerializer(read_only=True)
 
     class Meta:
         model = Remediation
@@ -81,7 +81,7 @@ class ExportRemediationSerializer(serializers.ModelSerializer[Remediation]):
             "completed_at",
             "artifacts",
             "verification_results",
-            "score",
+            "content_check",
         ]
 
 

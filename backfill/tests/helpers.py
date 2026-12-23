@@ -138,7 +138,7 @@ class BundleBuilder:
                 }
             ],
             EntryKey.VERIFICATION_RESULTS: [],
-            EntryKey.SCORE: None,
+            EntryKey.CONTENT_CHECK: None,
             EntryKey.FILES: {
                 FileRole.ORIGINAL: self._add_file(document_id, FileRole.ORIGINAL, original),
                 FileRole.FINAL: (

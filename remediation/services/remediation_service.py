@@ -322,10 +322,10 @@ class RemediationService:
 
     def latest_attempts_with_results(self, service_account: ServiceAccount) -> list[Remediation]:
         """Takes: an account. Returns: its latest attempt for each document, whatever its
-        status, with steps, verification results and score already loaded."""
+        status, with steps, verification results and content check already loaded."""
         return list(
             self._latest_per_document(service_account)
-            .select_related("score")
+            .select_related("content_check")
             .prefetch_related("artifacts", "verification_results")
         )
 

@@ -91,23 +91,21 @@ class ImportedVerificationResult:
 
 
 @dataclass(frozen=True)
-class ImportedScore:
-    """A score, with the `RemediationScore` field names."""
+class ImportedContentCheck:
+    """A content check, with the `RemediationContentCheck` field names."""
 
-    score: int
-    grade: str
     manual_review_items: list[Any]
     created_at: datetime
 
 
 @dataclass(frozen=True)
 class ImportedResult:
-    """One document read from a bundle: its row, step results, verdicts, score, and the PDFs
+    """One document read from a bundle: its row, step results, verdicts, content check, and the PDFs
     the bundle holds for it (None for a final PDF that does not exist). Every PDF has been
     checked against its SHA-256 and size."""
 
     remediation: ImportedRemediation
     artifacts: list[ImportedArtifact]
     verification_results: list[ImportedVerificationResult]
-    score: ImportedScore | None
+    content_check: ImportedContentCheck | None
     files: dict[FileRole, BundleFile | None]

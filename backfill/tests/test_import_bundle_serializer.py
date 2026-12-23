@@ -16,8 +16,8 @@ from backfill.bundle.layout import (
 )
 from backfill.serializers.export_bundle_serializer import (
     ExportArtifactSerializer,
+    ExportContentCheckSerializer,
     ExportRemediationSerializer,
-    ExportScoreSerializer,
     ExportServiceAccountSerializer,
     ExportVerificationResultSerializer,
 )
@@ -69,7 +69,8 @@ class ImportSerializerNamesTests(SimpleTestCase):
 
     def test_the_entry_keys_the_reader_takes_out_are_fields_of_an_entry(self) -> None:
         self.assertEqual(
-            {key.value for key in EntryKey}, {"artifacts", "verification_results", "score", "files"}
+            {key.value for key in EntryKey},
+            {"artifacts", "verification_results", "content_check", "files"},
         )
         self.assertLessEqual(
             {key.value for key in EntryKey}, set(ImportRemediationSerializer().fields)
@@ -90,7 +91,8 @@ class ImportSerializerNamesTests(SimpleTestCase):
             set(ExportVerificationResultSerializer().fields),
         )
         self.assertEqual(
-            set(serializer.fields["score"].fields), set(ExportScoreSerializer().fields)
+            set(serializer.fields["content_check"].fields),
+            set(ExportContentCheckSerializer().fields),
         )
 
 
@@ -226,33 +228,41 @@ class ImportRemediationSerializerTests(SimpleTestCase):
             ),
             (
                 "review_item_with_null_character",
-                lambda e: e.update(score=SCORE | {"manual_review_items": ["a\x00"]}),
+                lambda e: e.update(
+                    content_check=CONTENT_CHECK | {"manual_review_items": ["a\x00"]}
+                ),
             ),
             (
                 "review_item_with_surrogate",
-                lambda e: e.update(score=SCORE | {"manual_review_items": [{"x": "\ud800"}]}),
-            ),
-            ("score_unknown_grade", lambda e: e.update(score=SCORE | {"grade": "Z"})),
-            ("score_over_100", lambda e: e.update(score=SCORE | {"score": 101})),
-            ("score_negative", lambda e: e.update(score=SCORE | {"score": -1})),
-            (
-                "score_items_not_a_list",
-                lambda e: e.update(score=SCORE | {"manual_review_items": "x"}),
+                lambda e: e.update(
+                    content_check=CONTENT_CHECK | {"manual_review_items": [{"x": "\ud800"}]}
+                ),
             ),
             (
-                "score_created_in_the_future",
-                lambda e: e.update(score=SCORE | {"created_at": "2027-01-01T00:00:00Z"}),
+                "content_check_items_not_a_list",
+                lambda e: e.update(content_check=CONTENT_CHECK | {"manual_review_items": "x"}),
+            ),
+            (
+                "content_check_created_in_the_future",
+                lambda e: e.update(
+                    content_check=CONTENT_CHECK | {"created_at": "2027-01-01T00:00:00Z"}
+                ),
             ),
         ]
     )
-    def test_a_bad_step_result_or_score_is_refused(self, _name: str, change: Change) -> None:
+    def test_a_bad_step_result_or_content_check_is_refused(
+        self, _name: str, change: Change
+    ) -> None:
         entry = self.entry()
         change(entry)
 
         self.assertFalse(check(entry).is_valid())
 
-    def test_good_verification_results_and_score_are_valid(self) -> None:
-        entry = self.entry() | {"verification_results": [VERIFICATION], "score": SCORE}
+    def test_good_verification_results_and_content_check_are_valid(self) -> None:
+        entry = self.entry() | {
+            "verification_results": [VERIFICATION],
+            "content_check": CONTENT_CHECK,
+        }
 
         self.assertEqual(check(entry).errors, {})
 
@@ -298,9 +308,7 @@ VERIFICATION: dict[str, Any] = {
     "failed_rules": [{"severity": "major"}],
     "created_at": "2026-12-01T10:02:00Z",
 }
-SCORE: dict[str, Any] = {
-    "score": 88,
-    "grade": "B",
+CONTENT_CHECK: dict[str, Any] = {
     "manual_review_items": [],
     "created_at": "2026-12-01T10:02:30Z",
 }

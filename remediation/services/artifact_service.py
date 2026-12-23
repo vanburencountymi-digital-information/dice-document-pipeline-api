@@ -18,11 +18,14 @@ from remediation.adapters.alt_text.pike_pdf import (
 from remediation.adapters.base import (
     AltTextAdapter,
     AltTextClient,
+    ContentCheckAdapter,
     FontRepairAdapter,
     LinkAdapter,
     MetadataAdapter,
     OCRAdapter,
-    ScoringAdapter,
+)
+from remediation.adapters.content_check.pike_pdf import (
+    PikePdfAdapter as ContentCheckPikePdfAdapter,
 )
 from remediation.adapters.font_repair.pike_pdf import (
     PikePdfAdapter as FontRepairPikePdfAdapter,
@@ -30,14 +33,11 @@ from remediation.adapters.font_repair.pike_pdf import (
 from remediation.adapters.link.pike_pdf import PikePdfAdapter as LinkPikePdfAdapter
 from remediation.adapters.metadata.pike_pdf import PikePdfAdapter
 from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
-from remediation.adapters.scoring.pike_pdf import (
-    PikePdfAdapter as ScoringPikePdfAdapter,
-)
 from remediation.build_storage_paths import build_step_output_dir
 from remediation.models import (
     Remediation,
     RemediationArtifact,
-    RemediationScore,
+    RemediationContentCheck,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -400,37 +400,35 @@ class AltTextService(ArtifactService):
         return output_uri
 
 
-class ScoringService(ArtifactService):
-    """Heuristic scoring (add_confidence_scoring experiment) — non-blocking even before
-    ADR 0013 made that the norm for every step, since a score is advisory, never a
-    compliance determination.
+class ContentCheckService(ArtifactService):
+    """Lists content problems for a person to review. Advisory only, never a compliance
+    determination, so it never blocks the pipeline.
     """
 
-    step = RemediationArtifact.Step.SCORING
+    step = RemediationArtifact.Step.CONTENT_CHECK
 
     def __init__(
         self,
-        adapter: ScoringAdapter | None = None,
+        adapter: ContentCheckAdapter | None = None,
         error_logging: ErrorLoggingClient | None = None,
     ) -> None:
         super().__init__(error_logging)
-        self.adapter = adapter or ScoringPikePdfAdapter()
+        self.adapter = adapter or ContentCheckPikePdfAdapter()
 
     def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
         try:
             with self.local_input_copy(pdf_uri) as pdf_path:
-                result = self.adapter.score(pdf_path)
+                manual_review_items = self.adapter.check(pdf_path)
         except Exception as exc:
             LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
             self.report_exception(exc, remediation)
             self.mark_failed(remediation, str(exc))
             return pdf_uri
 
-        RemediationScore.objects.create(
+        # A redelivered step may find the row already saved (ADR 0019).
+        RemediationContentCheck.objects.update_or_create(
             remediation=remediation,
-            score=result.score,
-            grade=result.grade,
-            manual_review_items=result.manual_review_items,
+            defaults={"manual_review_items": manual_review_items},
         )
         self.mark_completed(remediation, output_uri=pdf_uri)
         return pdf_uri

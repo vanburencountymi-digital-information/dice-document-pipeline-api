@@ -20,8 +20,10 @@ from remediation.adapters.alt_text.pike_pdf import (
 from remediation.adapters.base import (
     AdapterError,
     FigureCandidate,
-    ScoringResult,
     VerificationOutcome,
+)
+from remediation.adapters.content_check.pike_pdf import (
+    PikePdfAdapter as ContentCheckPikePdfAdapter,
 )
 from remediation.adapters.font_repair.pike_pdf import (
     PikePdfAdapter as FontRepairPikePdfAdapter,
@@ -29,29 +31,27 @@ from remediation.adapters.font_repair.pike_pdf import (
 from remediation.adapters.link.pike_pdf import PikePdfAdapter as LinkPikePdfAdapter
 from remediation.adapters.metadata.pike_pdf import PikePdfAdapter
 from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
-from remediation.adapters.scoring.pike_pdf import (
-    PikePdfAdapter as ScoringPikePdfAdapter,
-)
 from remediation.adapters.verification.vera_pdf import VeraPDFAdapter
 from remediation.models import (
     Remediation,
     RemediationArtifact,
-    RemediationScore,
+    RemediationContentCheck,
 )
 from remediation.services.artifact_service import (
     DEFAULT_TITLE,
     AltTextService,
     ArtifactService,
+    ContentCheckService,
     FontRepairService,
     LinkService,
     MetadataService,
     OCRService,
-    ScoringService,
 )
 from remediation.services.remediation_service import RemediationService
 from remediation.services.verification_service import PrecheckService
 from remediation.tests.factories import (
     RemediationArtifactFactory,
+    RemediationContentCheckFactory,
     RemediationFactory,
 )
 from remediation.tests.helpers import (
@@ -430,7 +430,7 @@ class AltTextServiceTests(TestCase):
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class ScoringServiceTests(TestCase):
+class ContentCheckServiceTests(TestCase):
     @classmethod
     def setUpTestData(cls) -> None:
         cls.remediation = RemediationFactory(
@@ -438,32 +438,41 @@ class ScoringServiceTests(TestCase):
         )
 
     def setUp(self) -> None:
-        self.adapter = create_autospec(ScoringPikePdfAdapter, spec_set=True)
+        self.adapter = create_autospec(ContentCheckPikePdfAdapter, spec_set=True)
 
-    def test_run_returns_pdf_uri_and_records_completed_artifact_and_score(self) -> None:
-        self.adapter.score.return_value = ScoringResult(
-            score=82, grade="B", manual_review_items=["fix contrast"]
-        )
+    def test_run_returns_pdf_uri_and_records_completed_artifact_and_content_check(self) -> None:
+        self.adapter.check.return_value = ["fix link text"]
 
-        result = ScoringService(adapter=self.adapter).run(
+        result = ContentCheckService(adapter=self.adapter).run(
             self.remediation, pdf_uri="remediations/test.pdf"
         )
 
         self.assertEqual(result, "remediations/test.pdf")
-        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.SCORING)
+        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.CONTENT_CHECK)
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
-        score = RemediationScore.objects.get(remediation=self.remediation)
-        self.assertEqual(score.score, 82)
-        self.assertEqual(score.grade, "B")
-        self.assertEqual(score.manual_review_items, ["fix contrast"])
+        content_check = RemediationContentCheck.objects.get(remediation=self.remediation)
+        self.assertEqual(content_check.manual_review_items, ["fix link text"])
 
-    def test_run_on_adapter_error_does_not_create_a_score_row(self) -> None:
-        adapter = create_autospec(ScoringPikePdfAdapter, spec_set=True)
-        adapter.score.side_effect = AdapterError("boom")
+    def test_run_again_over_a_saved_row_replaces_it(self) -> None:
+        RemediationContentCheckFactory(remediation=self.remediation, manual_review_items=["old"])
+        self.adapter.check.return_value = ["new"]
 
-        ScoringService(adapter=adapter).run(self.remediation, pdf_uri="remediations/test.pdf")
+        ContentCheckService(adapter=self.adapter).run(
+            self.remediation, pdf_uri="remediations/test.pdf"
+        )
 
-        self.assertFalse(RemediationScore.objects.filter(remediation=self.remediation).exists())
+        content_check = RemediationContentCheck.objects.get(remediation=self.remediation)
+        self.assertEqual(content_check.manual_review_items, ["new"])
+
+    def test_run_on_adapter_error_does_not_create_a_content_check_row(self) -> None:
+        adapter = create_autospec(ContentCheckPikePdfAdapter, spec_set=True)
+        adapter.check.side_effect = AdapterError("boom")
+
+        ContentCheckService(adapter=adapter).run(self.remediation, pdf_uri="remediations/test.pdf")
+
+        self.assertFalse(
+            RemediationContentCheck.objects.filter(remediation=self.remediation).exists()
+        )
 
 
 # Every step whose `run()` is "call one adapter method, persist/return a URI" — shared by
@@ -492,11 +501,11 @@ SINGLE_ADAPTER_STEPS = [
         RemediationArtifact.Step.LINK_TAG,
     ),
     (
-        "scoring",
-        ScoringService,
-        ScoringPikePdfAdapter,
-        "score",
-        RemediationArtifact.Step.SCORING,
+        "content_check",
+        ContentCheckService,
+        ContentCheckPikePdfAdapter,
+        "check",
+        RemediationArtifact.Step.CONTENT_CHECK,
     ),
 ]
 
@@ -618,15 +627,15 @@ class S3StorageIntegrationTests(TestCase):
         )
 
     def test_read_only_step_round_trips_through_real_s3storage(self) -> None:
-        adapter = create_autospec(ScoringPikePdfAdapter, spec_set=True)
-        adapter.score.return_value = ScoringResult(score=100, grade="A", manual_review_items=[])
+        adapter = create_autospec(ContentCheckPikePdfAdapter, spec_set=True)
+        adapter.check.return_value = []
 
-        result = ScoringService(adapter=adapter).run(
+        result = ContentCheckService(adapter=adapter).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 
         self.assertEqual(result, self.remediation.source_pdf_uri)
-        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.SCORING)
+        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.CONTENT_CHECK)
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
 
     def test_verification_step_round_trips_through_real_s3storage(self) -> None:

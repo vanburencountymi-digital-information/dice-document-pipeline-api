@@ -18,8 +18,8 @@ from accounts.tests.factories import ServiceAccountFactory
 from backfill.bundle.layout import EntryKey, FileRole
 from backfill.bundle.types import (
     ImportedArtifact,
+    ImportedContentCheck,
     ImportedRemediation,
-    ImportedScore,
     ImportedVerificationResult,
 )
 from backfill.bundle.validator import BundleValidator
@@ -32,7 +32,7 @@ from remediation.build_storage_paths import build_original_path
 from remediation.models import (
     Remediation,
     RemediationArtifact,
-    RemediationScore,
+    RemediationContentCheck,
     RemediationSource,
     VerificationResult,
 )
@@ -108,9 +108,7 @@ class ImportBundleServiceTests(ImportBundleServiceTestCase):
                     "created_at": "2026-12-01T10:02:00Z",
                 }
             ],
-            score={
-                "score": 88,
-                "grade": "B",
+            content_check={
                 "manual_review_items": ["alt text"],
                 "created_at": "2026-12-01T10:02:30Z",
             },
@@ -139,8 +137,12 @@ class ImportBundleServiceTests(ImportBundleServiceTestCase):
             ),
             [[{"severity": "major"}]],
         )
-        self.assertEqual(RemediationScore.objects.get(remediation=row).grade, "B")
-        self.assertFalse(RemediationScore.objects.filter(remediation_id=plain["id"]).exists())
+        self.assertEqual(
+            RemediationContentCheck.objects.get(remediation=row).manual_review_items, ["alt text"]
+        )
+        self.assertFalse(
+            RemediationContentCheck.objects.filter(remediation_id=plain["id"]).exists()
+        )
 
     def test_a_later_submit_of_the_same_file_gets_the_imported_result_and_queues_nothing(
         self,
@@ -559,7 +561,7 @@ class ImportedPartsMatchTheModelsTests(SimpleTestCase):
                 VerificationResult,
                 {"id", "remediation"},
             ),
-            ("score", ImportedScore, RemediationScore, {"id", "remediation"}),
+            ("content_check", ImportedContentCheck, RemediationContentCheck, {"id", "remediation"}),
         ]
     )
     def test_the_imported_fields_and_the_ones_the_service_sets_are_every_model_field(

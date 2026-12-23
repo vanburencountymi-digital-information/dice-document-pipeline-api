@@ -10,7 +10,7 @@ from remediation.models import (
     Remediation,
     RemediationArtifact,
     RemediationCallback,
-    RemediationScore,
+    RemediationContentCheck,
     VerificationResult,
 )
 from remediation.tests.helpers import write_fake_pdf
@@ -71,13 +71,11 @@ class VerificationResultFactory(factory.django.DjangoModelFactory):
     failed_rules = factory.LazyFunction(list)
 
 
-class RemediationScoreFactory(factory.django.DjangoModelFactory):
+class RemediationContentCheckFactory(factory.django.DjangoModelFactory):
     class Meta:
-        model = RemediationScore
+        model = RemediationContentCheck
 
     remediation = factory.SubFactory(RemediationFactory)
-    score = factory.Faker("random_int", min=0, max=100)
-    grade = factory.Iterator(RemediationScore.Grade.values)
     manual_review_items = factory.LazyFunction(list)
 
 

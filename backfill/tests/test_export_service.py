@@ -26,7 +26,7 @@ from remediation.tests.factories import (
     PdfUploadFactory,
     RemediationArtifactFactory,
     RemediationCallbackFactory,
-    RemediationScoreFactory,
+    RemediationContentCheckFactory,
     VerificationResultFactory,
 )
 
@@ -112,7 +112,7 @@ class ExportServiceTests(TestCase):
 
         self.assertEqual(self.export()["versions"]["verapdf"], ["1.28.1", "1.30.2"])
 
-    def test_an_entry_holds_the_row_its_steps_verdicts_and_score(self) -> None:
+    def test_an_entry_holds_the_row_its_steps_verdicts_and_content_check(self) -> None:
         remediation = self.remediation(status=Status.NONCOMPLIANT, error="two rules failed")
         RemediationArtifactFactory(
             remediation=remediation,
@@ -125,7 +125,9 @@ class ExportServiceTests(TestCase):
             is_compliant=False,
             failed_rules=[{"clause": "7.1", "severity": "major"}],
         )
-        RemediationScoreFactory(remediation=remediation, score=71, grade="C")
+        RemediationContentCheckFactory(
+            remediation=remediation, manual_review_items=["fix link text"]
+        )
 
         (entry,) = self.export()["remediations"]
 
@@ -137,14 +139,14 @@ class ExportServiceTests(TestCase):
         self.assertEqual(entry["pipeline_version"], PIPELINE)
         self.assertEqual([a["step"] for a in entry["artifacts"]], ["ocr"])
         self.assertEqual(entry["verification_results"][0]["failed_rules"][0]["clause"], "7.1")
-        self.assertEqual((entry["score"]["score"], entry["score"]["grade"]), (71, "C"))
+        self.assertEqual(entry["content_check"]["manual_review_items"], ["fix link text"])
 
-    def test_an_entry_without_a_score_says_none(self) -> None:
+    def test_an_entry_without_a_content_check_says_none(self) -> None:
         self.remediation()
 
         (entry,) = self.export()["remediations"]
 
-        self.assertIsNone(entry["score"])
+        self.assertIsNone(entry["content_check"])
 
     def test_callback_urls_are_not_exported(self) -> None:
         remediation = self.remediation()

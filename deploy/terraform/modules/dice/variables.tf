@@ -161,7 +161,7 @@ variable "run_steps" {
     RUN_FINALIZE_METADATA = true
     RUN_LINK_TAG          = true
     RUN_ALT_TEXT          = true
-    RUN_SCORING           = true
+    RUN_CONTENT_CHECK     = true
     RUN_POSTCHECK         = true
   }
 }
