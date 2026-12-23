@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v5.19.0 (2026-12-23)
+
+### Features
+
+- Match the export zip's account on name and organization, not id (DIC-3498)
+  ([#62](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/62),
+  [`ad02cb6`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/ad02cb687c89c65070babaf0599ccd47ee1a16f3))
+
+### Testing
+
+- Use the real clock when reading a real export
+  ([#62](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/62),
+  [`ad02cb6`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/ad02cb687c89c65070babaf0599ccd47ee1a16f3))
+
+
 ## v5.18.0 (2026-12-22)
 
 ### Features
