@@ -32,9 +32,9 @@ from backfill.bundle.types import (
     BundleFile,
     BundleVersions,
     ImportedArtifact,
+    ImportedContentCheck,
     ImportedRemediation,
     ImportedResult,
-    ImportedScore,
     ImportedVerificationResult,
 )
 from backfill.bundle.zip_reader import ZipReader, ZipReadError
@@ -238,13 +238,15 @@ class BundleValidator:
         verification_results = [
             ImportedVerificationResult(**part) for part in row.pop(EntryKey.VERIFICATION_RESULTS)
         ]
-        score = row.pop(EntryKey.SCORE)
+        content_check = row.pop(EntryKey.CONTENT_CHECK)
         files = row.pop(EntryKey.FILES)
         return ImportedResult(
             remediation=ImportedRemediation(**row),
             artifacts=artifacts,
             verification_results=verification_results,
-            score=ImportedScore(**score) if score is not None else None,
+            content_check=ImportedContentCheck(**content_check)
+            if content_check is not None
+            else None,
             files={
                 role: BundleFile(**files[role]) if files[role] is not None else None
                 for role in FileRole

@@ -30,7 +30,7 @@ from remediation.models import (
     UNFINISHED_STATUSES,
     Remediation,
     RemediationArtifact,
-    RemediationScore,
+    RemediationContentCheck,
     RemediationSource,
     VerificationResult,
 )
@@ -231,7 +231,7 @@ class ImportBundleService:
         remediations: list[Remediation] = []
         artifacts: list[RemediationArtifact] = []
         verification_results: list[VerificationResult] = []
-        scores: list[RemediationScore] = []
+        content_checks: list[RemediationContentCheck] = []
         for result in results:
             remediation_id = result.remediation.id
             remediations.append(
@@ -251,14 +251,16 @@ class ImportBundleService:
                 VerificationResult(remediation_id=remediation_id, **_model_fields(verdict))
                 for verdict in result.verification_results
             )
-            if result.score is not None:
-                scores.append(
-                    RemediationScore(remediation_id=remediation_id, **_model_fields(result.score))
+            if result.content_check is not None:
+                content_checks.append(
+                    RemediationContentCheck(
+                        remediation_id=remediation_id, **_model_fields(result.content_check)
+                    )
                 )
         _bulk_create_keeping_dates(Remediation.objects, remediations)
         _bulk_create_keeping_dates(RemediationArtifact.objects, artifacts)
         _bulk_create_keeping_dates(VerificationResult.objects, verification_results)
-        _bulk_create_keeping_dates(RemediationScore.objects, scores)
+        _bulk_create_keeping_dates(RemediationContentCheck.objects, content_checks)
 
     def _undo(self, storage_adapter: PdfStorageWriterAdapter, remediation_ids: list[UUID]) -> None:
         """Takes: the storage adapter and the ids this run meant to insert. Returns: nothing.

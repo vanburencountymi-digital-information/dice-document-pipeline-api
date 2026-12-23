@@ -22,8 +22,8 @@ from remediation.tests.factories import (
     PdfUploadFactory,
     PipelineConfigFactory,
     RemediationArtifactFactory,
+    RemediationContentCheckFactory,
     RemediationFactory,
-    RemediationScoreFactory,
     VerificationResultFactory,
 )
 
@@ -786,15 +786,15 @@ class RemediationServiceLatestAttemptsWithResultsTests(TestCase):
             RemediationService().latest_attempts_with_results(self.service_account), []
         )
 
-    def test_steps_verdicts_and_score_are_already_loaded(self) -> None:
+    def test_steps_verdicts_and_content_check_are_already_loaded(self) -> None:
         remediation = RemediationFactory(service_account=self.service_account)
         RemediationArtifactFactory(remediation=remediation)
         VerificationResultFactory(remediation=remediation)
-        RemediationScoreFactory(remediation=remediation)
+        RemediationContentCheckFactory(remediation=remediation)
 
         (latest,) = RemediationService().latest_attempts_with_results(self.service_account)
 
         with self.assertNumQueries(0):
             list(latest.artifacts.all())
             list(latest.verification_results.all())
-            latest.score  # noqa: B018
+            latest.content_check  # noqa: B018

@@ -26,7 +26,7 @@ from backfill.services.export_service import ExportService
 from backfill.tests.factories import ExportableRemediationFactory
 from backfill.tests.helpers import BundleBuilder, use_temporary_storage
 from remediation.models import Remediation
-from remediation.tests.factories import RemediationScoreFactory, VerificationResultFactory
+from remediation.tests.factories import RemediationContentCheckFactory, VerificationResultFactory
 
 PIPELINE = "5.16.0"
 NOW = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
@@ -74,13 +74,13 @@ class BundleValidatorTests(SimpleTestCase):
         self.assertEqual(result.remediation.pipeline_version, PIPELINE)
         self.assertEqual(result.remediation.created_at, datetime(2026, 12, 1, 10, 0, tzinfo=UTC))
         self.assertEqual([artifact.step for artifact in result.artifacts], ["precheck"])
-        self.assertIsNone(result.score)
+        self.assertIsNone(result.content_check)
         self.assertEqual(result.files[FileRole.ORIGINAL].path, f"files/{first['id']}/original.pdf")
         self.assertEqual(
             result.files[FileRole.FINAL].sha256, first[EntryKey.FILES]["final"]["sha256"]
         )
 
-    def test_a_result_with_verdicts_and_a_score_keeps_them(self) -> None:
+    def test_a_result_with_verdicts_and_a_content_check_keeps_them(self) -> None:
         builder = BundleBuilder(self.account, pipeline=PIPELINE)
         builder.add_document(
             verification_results=[
@@ -92,9 +92,7 @@ class BundleValidatorTests(SimpleTestCase):
                     "created_at": "2026-12-01T10:02:00Z",
                 }
             ],
-            score={
-                "score": 88,
-                "grade": "B",
+            content_check={
                 "manual_review_items": ["alt text"],
                 "created_at": "2026-12-01T10:02:30Z",
             },
@@ -103,8 +101,8 @@ class BundleValidatorTests(SimpleTestCase):
         result = self.validate(builder).results[0]
 
         self.assertEqual(result.verification_results[0].failed_rules, [{"severity": "major"}])
-        assert result.score is not None
-        self.assertEqual((result.score.score, result.score.grade), (88, "B"))
+        assert result.content_check is not None
+        self.assertEqual(result.content_check.manual_review_items, ["alt text"])
 
     def test_a_result_with_no_final_pdf_has_none(self) -> None:
         builder = BundleBuilder(self.account, pipeline=PIPELINE)
@@ -205,7 +203,8 @@ class BundleValidatorTests(SimpleTestCase):
 
     @parameterized.expand(
         [
-            ("newer", 2),
+            ("older", 1),
+            ("newer", 3),
             ("zero", 0),
             ("a_string", "1"),
             ("true", True),
@@ -415,7 +414,7 @@ class BundleValidatorReadsWhatTheExportWritesTests(TestCase):
             service_account=account, pipeline_version=PIPELINE, original_bytes=b"%PDF one"
         )
         VerificationResultFactory(remediation=done, step="postcheck", verapdf_version="1.28.1")
-        RemediationScoreFactory(remediation=done)
+        RemediationContentCheckFactory(remediation=done)
         failed = ExportableRemediationFactory(
             service_account=account,
             pipeline_version=PIPELINE,
@@ -438,7 +437,7 @@ class BundleValidatorReadsWhatTheExportWritesTests(TestCase):
         self.assertEqual(by_id[failed.id].remediation.error, "  raw error text\n")
         self.assertIsNone(by_id[failed.id].files[FileRole.FINAL])
         self.assertIsNotNone(by_id[done.id].files[FileRole.FINAL])
-        self.assertIsNotNone(by_id[done.id].score)
+        self.assertIsNotNone(by_id[done.id].content_check)
         self.assertEqual(len(by_id[done.id].verification_results), 1)
         with zipfile.ZipFile(output) as written:
             manifest = json.loads(written.read(BundleMember.MANIFEST))

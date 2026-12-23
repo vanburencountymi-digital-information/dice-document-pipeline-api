@@ -44,7 +44,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=False,
     )
     def test_marks_skipped_when_all_steps_disabled(self) -> None:
@@ -71,7 +71,7 @@ class ProcessRemediationTaskTests(TestCase):
                 ),
                 (RemediationArtifact.Step.LINK_TAG, RemediationArtifact.StepStatus.SKIPPED),
                 (RemediationArtifact.Step.ALT_TEXT, RemediationArtifact.StepStatus.SKIPPED),
-                (RemediationArtifact.Step.SCORING, RemediationArtifact.StepStatus.SKIPPED),
+                (RemediationArtifact.Step.CONTENT_CHECK, RemediationArtifact.StepStatus.SKIPPED),
                 (RemediationArtifact.Step.POSTCHECK, RemediationArtifact.StepStatus.SKIPPED),
             },
         )
@@ -88,7 +88,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.verification_service.VeraPDFAdapter", autospec=True)
@@ -121,7 +121,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.tasks.NoncompliantReportService", autospec=True)
@@ -176,7 +176,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.artifact_service.OpenDataLoaderAdapter", autospec=True)
@@ -210,7 +210,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.artifact_service.OpenDataLoaderAdapter", autospec=True)
@@ -273,19 +273,19 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=True,
+        RUN_CONTENT_CHECK=True,
         RUN_POSTCHECK=True,
     )
-    @patch("remediation.services.artifact_service.ScoringPikePdfAdapter", autospec=True)
+    @patch("remediation.services.artifact_service.ContentCheckPikePdfAdapter", autospec=True)
     @patch("remediation.services.verification_service.VeraPDFAdapter", autospec=True)
-    def test_scoring_failure_does_not_block_postcheck(
-        self, mock_vera_cls, mock_scoring_cls
+    def test_content_check_failure_does_not_block_postcheck(
+        self, mock_vera_cls, mock_content_check_cls
     ) -> None:
         mock_vera_cls.return_value.validate.side_effect = [
             VerificationOutcome(is_compliant=False, failed_rules=[], verapdf_version="1.30.2"),
             VerificationOutcome(is_compliant=True, failed_rules=[], verapdf_version="1.30.2"),
         ]
-        mock_scoring_cls.return_value.score.side_effect = AdapterError("boom")
+        mock_content_check_cls.return_value.check.side_effect = AdapterError("boom")
         remediation = RemediationFactory(with_stored_file=True)
 
         result = process_remediation.enqueue(str(remediation.id))
@@ -295,7 +295,7 @@ class ProcessRemediationTaskTests(TestCase):
         self.assertEqual(remediation.status, Remediation.JobStatus.COMPLIANT)
         self.assertTrue(
             remediation.artifacts.filter(
-                step=RemediationArtifact.Step.SCORING,
+                step=RemediationArtifact.Step.CONTENT_CHECK,
                 status=RemediationArtifact.StepStatus.FAILED,
             ).exists()
         )
@@ -313,13 +313,13 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.artifact_service.OpenDataLoaderAdapter", autospec=True)
     @patch("remediation.services.verification_service.VeraPDFAdapter", autospec=True)
     def test_ocr_failure_does_not_abort_the_pipeline(self, mock_vera_cls, mock_ocr_cls) -> None:
-        """ADR 0013 — unlike ScoringService (always non-blocking), OCRService used to abort
+        """ADR 0013 — unlike ContentCheckService (always non-blocking), OCRService used to abort
         the whole task on any AdapterError. This confirms it no longer does.
         """
         mock_vera_cls.return_value.validate.side_effect = [
@@ -354,7 +354,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.verification_service.VeraPDFAdapter", autospec=True)
@@ -388,7 +388,7 @@ class ProcessRemediationTaskTests(TestCase):
         RUN_FINALIZE_METADATA=False,
         RUN_LINK_TAG=False,
         RUN_ALT_TEXT=False,
-        RUN_SCORING=False,
+        RUN_CONTENT_CHECK=False,
         RUN_POSTCHECK=True,
     )
     @patch("remediation.services.verification_service.VeraPDFAdapter", autospec=True)
@@ -429,7 +429,7 @@ class ProcessRemediationTaskTests(TestCase):
     RUN_FINALIZE_METADATA=False,
     RUN_LINK_TAG=False,
     RUN_ALT_TEXT=False,
-    RUN_SCORING=False,
+    RUN_CONTENT_CHECK=False,
     RUN_POSTCHECK=False,
 )
 class ProcessRemediationWebhookTests(TestCase):
@@ -677,7 +677,7 @@ class SendWebhookNotificationTaskTests(TestCase):
     RUN_FINALIZE_METADATA=False,
     RUN_LINK_TAG=False,
     RUN_ALT_TEXT=False,
-    RUN_SCORING=False,
+    RUN_CONTENT_CHECK=False,
     RUN_POSTCHECK=False,
 )
 class DatabaseBackendWorkerTests(TransactionTestCase):

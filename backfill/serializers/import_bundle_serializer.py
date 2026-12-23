@@ -16,9 +16,9 @@ from backfill.adapters.base import FileReaderAdapter, FileReadError
 from backfill.bundle.layout import EntryKey, FileEntryKey, FileRole
 from backfill.serializers.export_bundle_serializer import (
     ExportArtifactSerializer,
+    ExportContentCheckSerializer,
     ExportFileSerializer,
     ExportRemediationSerializer,
-    ExportScoreSerializer,
     ExportVerificationResultSerializer,
 )
 from backfill.serializers.sha256 import lowercase_sha256
@@ -30,8 +30,6 @@ from remediation.models import (
 # The key the caller puts the current time under in the serializer's context, so a timestamp
 # in the future can be refused (and tests can fix the time).
 NOW_CONTEXT_KEY = "now"
-# `RemediationScore.score` is "0-100" (its docstring); the column would take up to 32767.
-MAX_SCORE = 100
 # Text Postgres cannot store in a `jsonb` column (a NUL character), or Python cannot encode as
 # UTF-8 (a lone surrogate). `CharField` already refuses both; the JSON fields do not.
 UNSTORABLE_TEXT = re.compile("[\x00\ud800-\udfff]")
@@ -153,16 +151,14 @@ class ImportVerificationResultSerializer(
         return value
 
 
-class ImportScoreSerializer(NoTimestampsInTheFuture, ExportScoreSerializer):
-    """A score, with a date that is not in the future and review items Postgres can store."""
+class ImportContentCheckSerializer(NoTimestampsInTheFuture, ExportContentCheckSerializer):
+    """A content check, with a date that is not in the future and review items Postgres can store."""
 
     created_at = serializers.DateTimeField()
     manual_review_items = serializers.ListField()
 
-    class Meta(ExportScoreSerializer.Meta):
-        extra_kwargs = _require_all(
-            list(ExportScoreSerializer.Meta.fields), score={"max_value": MAX_SCORE}
-        )
+    class Meta(ExportContentCheckSerializer.Meta):
+        extra_kwargs = _require_all(list(ExportContentCheckSerializer.Meta.fields))
 
     def validate_manual_review_items(self, value: list[Any]) -> list[Any]:
         """Takes: the review items. Returns: them, if no text in them is one Postgres cannot
@@ -172,7 +168,7 @@ class ImportScoreSerializer(NoTimestampsInTheFuture, ExportScoreSerializer):
 
 
 class ImportRemediationSerializer(NoTimestampsInTheFuture, ExportRemediationSerializer):
-    """One document of the bundle: its row, step results, verdicts, score and PDFs."""
+    """One document of the bundle: its row, step results, verdicts, content check and PDFs."""
 
     id = serializers.UUIDField()
     created_at = serializers.DateTimeField()
@@ -180,7 +176,7 @@ class ImportRemediationSerializer(NoTimestampsInTheFuture, ExportRemediationSeri
     completed_at = serializers.DateTimeField(allow_null=True)
     artifacts = ImportArtifactSerializer(many=True)
     verification_results = ImportVerificationResultSerializer(many=True)
-    score = ImportScoreSerializer(allow_null=True)
+    content_check = ImportContentCheckSerializer(allow_null=True)
     files = ImportFilesSerializer()
 
     class Meta(ExportRemediationSerializer.Meta):

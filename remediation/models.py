@@ -129,7 +129,7 @@ class RemediationArtifact(models.Model):
         FINALIZE_METADATA = "finalize_metadata", "Finalize metadata"
         LINK_TAG = "link_tag", "Link tag"
         ALT_TEXT = "alt_text", "Alt text"
-        SCORING = "scoring", "Scoring"
+        CONTENT_CHECK = "content_check", "Content check"
         POSTCHECK = "postcheck", "Postcheck"
 
     class StepStatus(models.TextChoices):
@@ -155,7 +155,7 @@ class RemediationArtifact(models.Model):
 
 
 class VerificationResult(models.Model):
-    """Persisted veraPDF verdict for one remediation/step (add_confidence_scoring)."""
+    """Persisted veraPDF verdict for one remediation/step."""
 
     remediation = models.ForeignKey(
         Remediation, on_delete=models.CASCADE, related_name="verification_results"
@@ -249,25 +249,17 @@ class RemediationCallback(models.Model):
         return f"{self.remediation_id}: {self.callback_url}"
 
 
-class RemediationScore(models.Model):
-    """Heuristic 0-100 compliance score, ported from ada-remediation-pipeline for
-    comparison against veraPDF (add_confidence_scoring). One row per successfully
-    scored Remediation; a scoring failure leaves no row here (see the SCORING
+class RemediationContentCheck(models.Model):
+    """What the content check asks a person to review. One row per successful check, even
+    with nothing to review; a failed check leaves no row here (see the CONTENT_CHECK
     RemediationArtifact instead).
     """
 
-    class Grade(models.TextChoices):
-        A = "A", "A"
-        B = "B", "B"
-        C = "C", "C"
-        D = "D", "D"
-        F = "F", "F"
-
-    remediation = models.OneToOneField(Remediation, on_delete=models.CASCADE, related_name="score")
-    score = models.PositiveSmallIntegerField()
-    grade = models.CharField(max_length=1, choices=Grade.choices)
+    remediation = models.OneToOneField(
+        Remediation, on_delete=models.CASCADE, related_name="content_check"
+    )
     manual_review_items = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
-        return f"{self.remediation_id}: {self.score} ({self.grade})"
+        return f"{self.remediation_id}: {len(self.manual_review_items)} to review"

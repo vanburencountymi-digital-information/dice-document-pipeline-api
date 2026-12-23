@@ -29,7 +29,7 @@ class Adapter(ABC):
 @dataclass(frozen=True)
 class VerificationOutcome:
     """Result of one `VerificationAdapter.validate()` call. A dataclass rather than a tuple
-    now that there are three fields to return — matches `ScoringResult`'s precedent below.
+    now that there are three fields to return.
 
     `verapdf_version` comes straight from the tool's own report (`buildInformation/
     releaseDetails[@id='core']`), not hardcoded — so a `VerificationResult` row always
@@ -132,20 +132,11 @@ class AltTextClient(Adapter):
         pass
 
 
-@dataclass(frozen=True)
-class ScoringResult:
-    """Heuristic compliance score for one PDF (add_confidence_scoring experiment)."""
-
-    score: int
-    grade: str
-    manual_review_items: list[str]
-
-
-class ScoringAdapter(Adapter):
-    """Base class for the optional, non-blocking scoring stage. Implementations must
-    never let a failure propagate past `ScoringService.run` — see services.py.
+class ContentCheckAdapter(Adapter):
+    """Base class for the optional, non-blocking content check stage. Implementations must
+    never let a failure propagate past `ContentCheckService.run` — see services/artifact_service.py.
     """
 
     @abstractmethod
-    def score(self, pdf_path: str) -> ScoringResult:
-        pass
+    def check(self, pdf_path: str) -> list[str]:
+        """Takes: a PDF. Returns: the items a person should review."""

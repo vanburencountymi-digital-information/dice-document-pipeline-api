@@ -9,7 +9,7 @@ spelling mistake on either side fails a test, not a run.
 import enum
 from uuid import UUID
 
-BUNDLE_FORMAT_VERSION = 1
+BUNDLE_FORMAT_VERSION = 2
 # Only the owner may open a bundle: the PDFs can be sensitive documents.
 BUNDLE_FILE_MODE = 0o600
 # Added to the output file's name while it is being written.
@@ -52,11 +52,11 @@ class VersionKey(enum.StrEnum):
 
 class EntryKey(enum.StrEnum):
     """Keys of a remediation's entry that hold more than a plain column: its step results,
-    verdicts, score and PDFs. The import takes these out of an entry to build its parts."""
+    verdicts, content check and PDFs. The import takes these out of an entry to build its parts."""
 
     ARTIFACTS = "artifacts"
     VERIFICATION_RESULTS = "verification_results"
-    SCORE = "score"
+    CONTENT_CHECK = "content_check"
     FILES = "files"
 
 

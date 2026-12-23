@@ -18,7 +18,7 @@ from remediation.models import Remediation
 from remediation.services.remediation_service import RemediationService
 from remediation.tests.factories import (
     RemediationArtifactFactory,
-    RemediationScoreFactory,
+    RemediationContentCheckFactory,
     VerificationResultFactory,
 )
 
@@ -51,7 +51,7 @@ class ExportRemediationSerializerTests(TestCase):
         remediation = ExportableRemediationFactory()
         RemediationArtifactFactory(remediation=remediation)
         VerificationResultFactory(remediation=remediation)
-        RemediationScoreFactory(remediation=remediation)
+        RemediationContentCheckFactory(remediation=remediation)
 
         (data,) = serialized_entries([remediation])
 
@@ -69,7 +69,7 @@ class ExportRemediationSerializerTests(TestCase):
                 "completed_at",
                 "artifacts",
                 "verification_results",
-                "score",
+                "content_check",
                 EntryKey.FILES,
             },
         )
@@ -85,16 +85,14 @@ class ExportRemediationSerializerTests(TestCase):
             set(data["verification_results"][0]),
             {"step", "is_compliant", "verapdf_version", "failed_rules", "created_at"},
         )
-        self.assertEqual(
-            set(data["score"]), {"score", "grade", "manual_review_items", "created_at"}
-        )
+        self.assertEqual(set(data["content_check"]), {"manual_review_items", "created_at"})
 
-    def test_a_document_with_no_score_still_has_the_score_key_as_null(self) -> None:
-        # The import reads `score` from every entry, so a missing key would break it.
+    def test_a_document_with_no_content_check_still_has_the_key_as_null(self) -> None:
+        # The import reads `content_check` from every entry, so a missing key would break it.
         (data,) = serialized_entries([ExportableRemediationFactory()])
 
-        self.assertIn("score", data)
-        self.assertIsNone(data["score"])
+        self.assertIn("content_check", data)
+        self.assertIsNone(data["content_check"])
 
     def test_what_the_service_loads_is_all_the_serializer_needs(self) -> None:
         # If the serializer gains a relation the service does not load, this fails instead of
@@ -103,7 +101,7 @@ class ExportRemediationSerializerTests(TestCase):
         remediation = ExportableRemediationFactory(service_account=account)
         RemediationArtifactFactory(remediation=remediation)
         VerificationResultFactory(remediation=remediation)
-        RemediationScoreFactory(remediation=remediation)
+        RemediationContentCheckFactory(remediation=remediation)
         latest = RemediationService().latest_attempts_with_results(account)
         account = ServiceAccount.objects.select_related("organization").get(pk=account.pk)
 

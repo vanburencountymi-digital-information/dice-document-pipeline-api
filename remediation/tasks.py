@@ -12,11 +12,11 @@ from remediation.models import Remediation, RemediationCallback
 from remediation.serializers.remediation_serializers import VerificationResultSerializer
 from remediation.services.artifact_service import (
     AltTextService,
+    ContentCheckService,
     FontRepairService,
     LinkService,
     MetadataService,
     OCRService,
-    ScoringService,
 )
 from remediation.services.noncompliant_report_service import NoncompliantReportService
 from remediation.services.remediation_service import RemediationService, build_download_url
@@ -29,8 +29,8 @@ from remediation.services.verification_service import (
 )
 from remediation.webhook_client import WebhookClient, WebhookDeliveryError
 
-# ScoringService is non-blocking (add_confidence_scoring) — placed last before
-# PostCheckService so it scores the same file veraPDF is about to validate. If
+# ContentCheckService is non-blocking — placed last before
+# PostCheckService so it checks the same file veraPDF is about to validate. If
 # PrecheckService raises AlreadyCompliant, the loop exits before this ever runs.
 PIPELINE_STEPS = [
     PrecheckService,
@@ -39,7 +39,7 @@ PIPELINE_STEPS = [
     MetadataService,
     LinkService,
     AltTextService,
-    ScoringService,
+    ContentCheckService,
     PostCheckService,
 ]
 
