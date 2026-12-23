@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v5.20.0 (2026-12-23)
+
+### Documentation
+
+- ADR 0051 for the content check (DIC-3175)
+  ([#64](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/64),
+  [`2add5c3`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/2add5c3b3d5fa5e3b31feef31e481bc373b38ee4))
+
+### Features
+
+- Replace the heuristic score with a vague link content check (DIC-3175)
+  ([#64](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/64),
+  [`2add5c3`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/2add5c3b3d5fa5e3b31feef31e481bc373b38ee4))
+
+
 ## v5.19.1 (2026-12-23)
 
 ### Bug Fixes
