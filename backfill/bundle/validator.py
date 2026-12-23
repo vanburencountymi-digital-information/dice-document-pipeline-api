@@ -180,15 +180,15 @@ class BundleValidator:
     @staticmethod
     def _check_account(claimed: dict[str, Any], target: ServiceAccount) -> None:
         """Takes: the account block of the manifest and the target. Raises `BundleError` unless
-        id, name and organization all match: an id alone can belong to a different account in
-        another database (ADR 0047)."""
-        found = (claimed[AccountKey.ID], claimed[AccountKey.NAME], claimed[AccountKey.ORGANIZATION])
-        wanted = (target.id, target.name, target.organization.name)
+        name and organization both match. The id is not compared: each database gives out its
+        own, and name and organization already name one account (ADR 0050)."""
+        found = (claimed[AccountKey.NAME], claimed[AccountKey.ORGANIZATION])
+        wanted = (target.name, target.organization.name)
         if found != wanted:
             raise BundleError(
-                f"The export zip is for service account {found[0]} ({quoted(found[1])}, "
-                f"organization {quoted(found[2])}), but it is being loaded into service "
-                f"account {wanted[0]} ({wanted[1]!r}, organization {wanted[2]!r})."
+                f"The export zip is for service account {quoted(found[0])} (organization "
+                f"{quoted(found[1])}), but it is being loaded into service account "
+                f"{wanted[0]!r} (organization {wanted[1]!r})."
             )
 
     def _read_documents(self, raw: dict[str, Any], bundle_release: str) -> list[ImportedResult]:

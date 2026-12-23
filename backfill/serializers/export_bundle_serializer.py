@@ -14,8 +14,8 @@ from remediation.models import (
 
 
 class ExportServiceAccountSerializer(serializers.ModelSerializer[ServiceAccount]):
-    """Who the bundle is for. The import checks all three against the target account: an id
-    alone can belong to a different account in another database (ADR 0047)."""
+    """Who the bundle is for. The import checks the name and organization against the target
+    account, not the id: each database gives out its own (ADR 0050)."""
 
     organization = serializers.CharField(source="organization.name", read_only=True)
 

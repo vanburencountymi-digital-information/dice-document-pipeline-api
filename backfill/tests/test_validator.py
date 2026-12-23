@@ -227,7 +227,6 @@ class BundleValidatorTests(SimpleTestCase):
 
     @parameterized.expand(
         [
-            ("another_id", "id", 8),
             ("another_name", "name", "someone-else"),
             ("another_organization", "organization", "Another County"),
         ]
@@ -239,6 +238,14 @@ class BundleValidatorTests(SimpleTestCase):
         builder.manifest[BundleManifestKey.SERVICE_ACCOUNT][key] = value
 
         self.refused(builder, "for service account")
+
+    def test_a_bundle_made_for_an_account_with_another_id_is_accepted(self) -> None:
+        # The id is given out by each database, so a local account cannot carry staging's id;
+        # name and organization already name one account (ADR 0050).
+        builder = self.builder()
+        builder.manifest[BundleManifestKey.SERVICE_ACCOUNT]["id"] = self.account.id + 1
+
+        self.assertEqual(len(self.validate(builder).results), 2)
 
     def test_the_account_message_says_who_the_bundle_is_for_and_who_it_is_being_loaded_into(
         self,
@@ -254,7 +261,7 @@ class BundleValidatorTests(SimpleTestCase):
 
     def test_the_account_is_checked_before_the_documents(self) -> None:
         builder = self.builder()
-        builder.manifest[BundleManifestKey.SERVICE_ACCOUNT]["id"] = 8
+        builder.manifest[BundleManifestKey.SERVICE_ACCOUNT]["name"] = "someone-else"
         builder.manifest[BundleManifestKey.REMEDIATIONS][0]["id"] = "not-a-uuid"
 
         self.refused(builder, "for service account")
@@ -423,7 +430,8 @@ class BundleValidatorReadsWhatTheExportWritesTests(TestCase):
         ExportService(ocr_package_version="2.6.0", now=lambda: NOW).export(account, output)
 
         with output.open("rb") as file:
-            bundle = make_validator().validate(file, account)
+            # The exported rows carry the real time, so the fixed NOW would call them future.
+            bundle = BundleValidator(pipeline_version=PIPELINE).validate(file, account)
 
         by_id = {result.remediation.id: result for result in bundle.results}
         self.assertEqual(set(by_id), {done.id, failed.id})
