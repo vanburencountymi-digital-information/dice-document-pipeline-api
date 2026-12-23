@@ -123,9 +123,7 @@ The API authenticates requests with a token tied to a `ServiceAccount`. To set o
 
 3. Need another token later (e.g. you lost it)? In the admin, go to **Service accounts**, open the account, and click **Issue a new token** (top right). Give the token a name. The token appears at the top of the page, only that once. Older tokens keep working. To switch a token off, go to **Service account tokens**, tick it, and delete it. **Regenerate webhook secret** (also top right of the account page) makes a new one, shown on the account page; whoever checks our webhooks must be updated.
 
-More on organizations, accounts, limits and the backfill account: [Admin guide](docs/admin-guide.md).
-
-Moving old results into this system takes three commands, each described in the admin guide: `remediate_manifest_pdfs_local` (run old PDFs through the pipeline on one computer), `export_backfilled_remediations_to_zip` (copy the results into one zip) and `import_backfilled_remediations_from_zip` (load that zip into staging or prod).
+More on organizations, accounts and limits: [Admin guide](docs/admin-guide.md). To process a website's old documents in bulk, see [Backfill](#backfill).
 
 ### In the browser
 
@@ -184,6 +182,16 @@ This returns the actual PDF file, not JSON. It works even if the job is `noncomp
 #### Get a webhook instead of polling
 
 Add a `callback_url` key (type Text) to the submit request's `form-data` body. It must be a public `https://` address; internal or private addresses are rejected with a `400`. When the job finishes, we'll POST a small JSON notice to that URL instead of you having to poll `document-status`. It includes the job's `status`, a `download_url` you can `GET` right away, the `pipeline_version` that processed it, and its `verification_results` (the veraPDF checks, same as `document-status` shows). Multiple different callers can each submit the same document with their own `callback_url` and all get notified independently.
+
+## Backfill
+
+A backfill processes a website's old documents in bulk. It runs on one computer, then the results are moved to staging or production:
+
+1. Process the PDFs on your computer (`remediate_manifest_pdfs_local`).
+2. Export the finished results to a zip file (`export_backfilled_remediations_to_zip`).
+3. Import the zip file into staging or production (`import_backfilled_remediations_from_zip`).
+
+Steps, commands and account setup: [Backfill guide](docs/backfill.md).
 
 ## Worker Queue
 

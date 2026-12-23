@@ -34,7 +34,7 @@ class Command(BaseCommand):
             "--service-account",
             type=int,
             required=True,
-            help="Id of the account to load the results into. It must match the zip.",
+            help="Id of the account to load the results into. Its name and organization must match the zip.",
         )
         parser.add_argument(
             "--bundle", type=Path, required=True, help="The zip file made by the export."
