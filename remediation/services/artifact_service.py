@@ -24,6 +24,7 @@ from remediation.adapters.base import (
     LinkAdapter,
     MetadataAdapter,
     OCRAdapter,
+    PageOrientationAdapter,
 )
 from remediation.adapters.content_check.pike_pdf import (
     PikePdfAdapter as ContentCheckPikePdfAdapter,
@@ -34,6 +35,7 @@ from remediation.adapters.font_repair.pike_pdf import (
 from remediation.adapters.link.pike_pdf import PikePdfAdapter as LinkPikePdfAdapter
 from remediation.adapters.metadata.pike_pdf import PikePdfAdapter
 from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
+from remediation.adapters.page_orientation.tesseract import TesseractAdapter
 from remediation.build_storage_paths import build_step_output_dir
 from remediation.models import (
     Remediation,
@@ -220,6 +222,27 @@ class TransformService(ArtifactService, ABC):
 
         self.mark_completed(remediation, output_uri=output_uri)
         return output_uri
+
+
+class PageOrientationService(TransformService):
+    """Turns sideways and upside-down scans upright before OCR reads them (ADR 0052)."""
+
+    step = RemediationArtifact.Step.PAGE_ORIENTATION
+
+    def __init__(
+        self,
+        adapter: PageOrientationAdapter | None = None,
+        error_logging: ErrorLoggingClient | None = None,
+    ) -> None:
+        super().__init__(error_logging)
+        self.adapter = adapter or TesseractAdapter()
+
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str | None:
+        result = self.adapter.turn_upright(pdf_path, output_dir=output_dir)
+        if result is None:
+            return None
+        LOGGER.info("remediation %s: turned pages %s upright", remediation.id, result.page_numbers)
+        return result.output_path
 
 
 class OCRService(TransformService):

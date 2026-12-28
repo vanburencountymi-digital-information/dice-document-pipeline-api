@@ -71,6 +71,9 @@ RUN apk add --no-cache libstdc++
 # least as new as the server's Postgres version (docker-compose.yml's `db` image).
 RUN apk add --no-cache postgresql18-client
 
+# Tesseract and its orientation data: page_orientation turns sideways scans upright (ADR 0052).
+RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-osd
+
 # Carlito (open font, same letter widths as Calibri): lets font_repair recover text for
 # Calibri fonts that lost their character table (DIC-2484). Without it that repair is skipped.
 RUN apk add --no-cache font-carlito

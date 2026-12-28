@@ -23,6 +23,7 @@ from backfill.serializers.export_bundle_serializer import (
 )
 from backfill.serializers.import_bundle_serializer import (
     NOW_CONTEXT_KEY,
+    ImportArtifactSerializer,
     ImportBundleHeaderSerializer,
     ImportBundleSerializer,
     ImportFileSerializer,
@@ -94,6 +95,13 @@ class ImportSerializerNamesTests(SimpleTestCase):
             set(serializer.fields["content_check"].fields),
             set(ExportContentCheckSerializer().fields),
         )
+
+
+class ImportStepNamesTests(SimpleTestCase):
+    def test_a_page_orientation_step_can_be_imported(self) -> None:
+        step = ImportArtifactSerializer().fields["step"]
+
+        self.assertEqual(step.run_validation("page_orientation"), "page_orientation")
 
 
 class ImportVersionsSerializerTests(SimpleTestCase):

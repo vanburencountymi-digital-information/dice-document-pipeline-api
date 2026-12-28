@@ -156,6 +156,7 @@ variable "run_steps" {
   type        = map(bool)
   default = {
     RUN_PRECHECK          = true
+    RUN_PAGE_ORIENTATION  = true
     RUN_OCR               = true
     RUN_FONT_REPAIR       = true
     RUN_FINALIZE_METADATA = true

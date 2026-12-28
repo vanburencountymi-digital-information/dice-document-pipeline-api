@@ -57,6 +57,11 @@ module = "opendataloader_pdf.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# pytesseract ships no type stubs.
+module = "pytesseract.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # fontTools ships no py.typed marker/stubs.
 module = "fontTools.*"
 ignore_missing_imports = true

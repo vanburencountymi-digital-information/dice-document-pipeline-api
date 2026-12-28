@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from remediation.adapters.alt_text.claude_vision import ClaudeVisionClient
 from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
-from remediation.adapters.base import Adapter, AdapterError
+from remediation.adapters.base import Adapter, AdapterError, TurnResult
 from remediation.adapters.content_check.pike_pdf import (
     PikePdfAdapter as ContentCheckPikePdfAdapter,
 )
@@ -29,9 +30,13 @@ from remediation.adapters.font_repair.pike_pdf import _build_tounicode_cmap
 from remediation.adapters.link.pike_pdf import PikePdfAdapter as LinkPikePdfAdapter
 from remediation.adapters.metadata.pike_pdf import PikePdfAdapter
 from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
+from remediation.adapters.page_orientation.tesseract import (
+    MAX_RENDER_SIDE_PIXELS,
+    TesseractAdapter,
+)
 from remediation.adapters.verification.severity import Severity
 from remediation.adapters.verification.vera_pdf import VeraPDFAdapter
-from remediation.tests.helpers import build_shape_font
+from remediation.tests.helpers import build_shape_font, make_scan_pdf
 from remediation.verification_types import FailedRule
 
 COMPLIANT_REPORT = """<?xml version="1.0" encoding="utf-8"?>
@@ -1697,3 +1702,102 @@ class ContentCheckPikePdfAdapterTests(SimpleTestCase):
 
         with self.assertRaises(AdapterError):
             ContentCheckPikePdfAdapter().check(bad_path)
+
+
+class TesseractAdapterTests(SimpleTestCase):
+    """Runs the real Tesseract, on pages made here."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.input = Path(directory.name) / "scan.pdf"
+        self.output_dir = os.path.join(directory.name, "out")
+        os.makedirs(self.output_dir)
+
+    def _turn(self) -> TurnResult | None:
+        return TesseractAdapter().turn_upright(str(self.input), output_dir=self.output_dir)
+
+    @parameterized.expand(
+        [
+            ("sideways_left", 90, 0, 90),
+            ("upside_down", 180, 0, 180),
+            ("sideways_right", 270, 0, 270),
+            ("wrong_rotate_flag", 0, 90, 0),
+            ("turned_picture_and_flag", 90, 180, 90),
+        ]
+    )
+    def test_turns_a_scanned_page_upright(self, _name, turned, rotate_flag, expected) -> None:
+        make_scan_pdf(self.input, turned=turned, rotate_flag=rotate_flag)
+
+        result = self._turn()
+
+        assert result is not None
+        self.assertEqual(result.page_numbers, [1])
+        self.assertEqual(os.path.basename(result.output_path), "scan.pdf")
+        with fitz.open(result.output_path) as doc:
+            self.assertEqual(doc[0].rotation, expected)
+
+    @parameterized.expand(
+        [("already_upright", 0, 0), ("upright_because_of_its_rotate_flag", 90, 90)]
+    )
+    def test_leaves_an_upright_scan_alone(self, _name, turned, rotate_flag) -> None:
+        make_scan_pdf(self.input, turned=turned, rotate_flag=rotate_flag)
+
+        self.assertIsNone(self._turn())
+        self.assertEqual(os.listdir(self.output_dir), [])
+
+    def test_leaves_a_picture_with_nothing_to_read_alone(self) -> None:
+        make_scan_pdf(self.input, words=False)
+
+        self.assertIsNone(self._turn())
+
+    @patch("pytesseract.image_to_osd", autospec=True, spec_set=True)
+    def test_does_not_check_a_page_that_has_text(self, image_to_osd) -> None:
+        with fitz.open() as doc:
+            doc.new_page().insert_text((72, 72), "Real text")
+            doc.save(self.input)
+
+        self.assertIsNone(self._turn())
+        image_to_osd.assert_not_called()
+
+    @patch("pytesseract.image_to_osd", autospec=True, spec_set=True)
+    def test_ignores_an_answer_it_is_not_sure_of(self, image_to_osd) -> None:
+        image_to_osd.return_value = {"rotate": 180, "orientation_conf": 1.9}
+        make_scan_pdf(self.input)
+
+        self.assertIsNone(self._turn())
+
+    @patch("pytesseract.image_to_osd", autospec=True, spec_set=True)
+    def test_the_picture_of_a_huge_page_is_capped(self, image_to_osd) -> None:
+        image_to_osd.return_value = {"rotate": 0, "orientation_conf": 9.0}
+        dot = io.BytesIO()
+        Image.new("L", (8, 8)).save(dot, format="PNG")
+        with fitz.open() as doc:
+            # Wide enough that a whole-number resolution would round down to none.
+            page = doc.new_page(width=200_000, height=72)
+            page.insert_image(page.rect, stream=dot.getvalue())
+            doc.save(self.input)
+
+        self._turn()
+
+        picture = image_to_osd.call_args.args[0]
+        self.assertLessEqual(max(picture.size), MAX_RENDER_SIDE_PIXELS)
+
+    def test_a_missing_binary_is_an_error(self) -> None:
+        make_scan_pdf(self.input)
+
+        with (
+            patch("pytesseract.pytesseract.tesseract_cmd", "no-such-tesseract"),
+            self.assertRaises(AdapterError),
+        ):
+            self._turn()
+
+    def test_missing_language_data_is_an_error(self) -> None:
+        make_scan_pdf(self.input)
+
+        with (
+            # Sets a variable for the Tesseract process; not a settings read.
+            patch.dict(os.environ, {"TESSDATA_PREFIX": self.output_dir}),  # noqa: TID251
+            self.assertRaises(AdapterError),
+        ):
+            self._turn()

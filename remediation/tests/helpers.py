@@ -11,6 +11,7 @@ import pymupdf as fitz
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
+from PIL import Image
 
 from remediation.adapters.base import AdapterError
 from remediation.models import Remediation, RemediationArtifact
@@ -228,3 +229,35 @@ def build_shape_font(
     buf = io.BytesIO()
     fb.save(buf)
     return buf.getvalue()
+
+
+def make_scan_pdf(path: Path, *, turned: int = 0, rotate_flag: int = 0, words: bool = True) -> Path:
+    """A one-page "scan": an image of a page of text, with no text layer.
+
+    Takes: where to write it, then how the page is turned and what is on it. Returns: that path.
+
+    `turned` is how far the picture was turned counter-clockwise, `rotate_flag` the page's
+    `/Rotate`. With `words=False` the picture holds a shape and nothing to read.
+    """
+    with fitz.open() as source:
+        page = source.new_page(width=612, height=792)
+        if words:
+            for line in range(18):
+                page.insert_text(
+                    (54, 72 + line * 36),
+                    "The county board will meet on Tuesday to hear comments.",
+                    fontsize=16,
+                )
+        else:
+            page.draw_circle((306, 396), 150, fill=(0.5, 0.5, 0.5))
+        pixmap = page.get_pixmap(dpi=150, colorspace=fitz.csGRAY)
+    picture = Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
+    picture = picture.rotate(turned, expand=True)
+    buffer = io.BytesIO()
+    picture.save(buffer, format="PNG")
+    with fitz.open() as scan:
+        page = scan.new_page(width=picture.width * 72 / 150, height=picture.height * 72 / 150)
+        page.insert_image(page.rect, stream=buffer.getvalue())
+        page.set_rotation(rotate_flag)
+        scan.save(path)
+    return path

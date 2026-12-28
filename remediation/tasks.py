@@ -17,6 +17,7 @@ from remediation.services.artifact_service import (
     LinkService,
     MetadataService,
     OCRService,
+    PageOrientationService,
 )
 from remediation.services.noncompliant_report_service import NoncompliantReportService
 from remediation.services.remediation_service import RemediationService, build_download_url
@@ -34,6 +35,7 @@ from remediation.webhook_client import WebhookClient, WebhookDeliveryError
 # PrecheckService raises AlreadyCompliant, the loop exits before this ever runs.
 PIPELINE_STEPS = [
     PrecheckService,
+    PageOrientationService,
     OCRService,
     FontRepairService,
     MetadataService,
