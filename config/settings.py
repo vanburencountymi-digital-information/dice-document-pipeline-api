@@ -420,6 +420,7 @@ OCR_READY_POLL_SECONDS = env.int("OCR_READY_POLL_SECONDS", default=5)
 
 # Remediation pipeline step toggles
 RUN_PRECHECK = env.bool("RUN_PRECHECK", default=False)
+RUN_PAGE_ORIENTATION = env.bool("RUN_PAGE_ORIENTATION", default=False)
 RUN_OCR = env.bool("RUN_OCR", default=False)
 RUN_FONT_REPAIR = env.bool("RUN_FONT_REPAIR", default=False)
 RUN_FINALIZE_METADATA = env.bool("RUN_FINALIZE_METADATA", default=False)

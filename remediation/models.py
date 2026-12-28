@@ -124,6 +124,7 @@ class RemediationArtifact(models.Model):
 
     class Step(models.TextChoices):
         PRECHECK = "precheck", "Precheck"
+        PAGE_ORIENTATION = "page_orientation", "Page orientation"
         OCR = "ocr", "OCR"
         FONT_REPAIR = "font_repair", "Font repair"
         FINALIZE_METADATA = "finalize_metadata", "Finalize metadata"

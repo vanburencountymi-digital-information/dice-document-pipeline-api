@@ -50,6 +50,26 @@ class VerificationAdapter(Adapter):
         pass
 
 
+@dataclass(frozen=True)
+class TurnResult:
+    """What `PageOrientationAdapter.turn_upright` changed: the new file, and which pages
+    (counting from 1) were turned.
+    """
+
+    output_path: str
+    page_numbers: list[int]
+
+
+class PageOrientationAdapter(Adapter):
+    """Base class that wraps adapters for the page_orientation stage."""
+
+    @abstractmethod
+    def turn_upright(self, pdf_path: str, *, output_dir: str) -> TurnResult | None:
+        """Takes: a PDF and a folder to write into. Returns: the new file and the pages turned,
+        or None if no page needed turning.
+        """
+
+
 class OCRAdapter(Adapter):
     """Base class that wraps adapters for the OCR/tagging stage."""
 

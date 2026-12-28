@@ -105,13 +105,14 @@ default_storage.exists("remediations/<service_account_id>/<remediation_id>/filen
 If all steps are enabled via environment variable, a document upload runs through the following steps in order (see [ADR 0003](docs/adrs/0003-pipeline-steps-and-branching.md) and [ADR 0045](docs/adrs/0045-standard-releases-and-accessure.md)):
 
 1. `PrecheckService` → Verify with veraPDF
-2. `OCRService` → OCR + build tagged PDF via OpenDataLoader
-3. `FontRepairService` → Repair font `ToUnicode`/`CIDSet` (pikepdf)
-4. `MetadataService` → Fix metadata (pikepdf) — `MarkInfo`/`Lang`/title/tab-order
-5. `LinkService` → Tag links (pikepdf)
-6. `AltTextService` → Alt text (Claude Vision)
-7. `ContentCheckService` → List vague link text for a person to check; never stops the pipeline (pikepdf)
-8. `PostCheckService` → Verify with veraPDF
+2. `PageOrientationService` → Turn sideways or upside-down scans upright (Tesseract, [ADR 0052](docs/adrs/0052-turn-scanned-pages-upright-before-ocr.md))
+3. `OCRService` → OCR + build tagged PDF via OpenDataLoader
+4. `FontRepairService` → Repair font `ToUnicode`/`CIDSet` (pikepdf)
+5. `MetadataService` → Fix metadata (pikepdf) — `MarkInfo`/`Lang`/title/tab-order
+6. `LinkService` → Tag links (pikepdf)
+7. `AltTextService` → Alt text (Claude Vision)
+8. `ContentCheckService` → List vague link text for a person to check; never stops the pipeline (pikepdf)
+9. `PostCheckService` → Verify with veraPDF
 
 
 ## Testing the API

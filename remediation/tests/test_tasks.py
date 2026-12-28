@@ -16,7 +16,10 @@ from remediation.adapters.base import AdapterError, VerificationOutcome
 from remediation.adapters.verification.severity import Severity
 from remediation.models import Remediation, RemediationArtifact
 from remediation.serializers.remediation_serializers import RemediationSerializer
+from remediation.services.artifact_service import OCRService, PageOrientationService
+from remediation.services.verification_service import PrecheckService
 from remediation.tasks import (
+    PIPELINE_STEPS,
     process_remediation,
     send_webhook_notification,
 )
@@ -39,6 +42,7 @@ from remediation.webhook_client import WebhookDeliveryError
 class ProcessRemediationTaskTests(TestCase):
     @override_settings(
         RUN_PRECHECK=False,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,
@@ -63,6 +67,10 @@ class ProcessRemediationTaskTests(TestCase):
             set(remediation.artifacts.values_list("step", "status")),
             {
                 (RemediationArtifact.Step.PRECHECK, RemediationArtifact.StepStatus.SKIPPED),
+                (
+                    RemediationArtifact.Step.PAGE_ORIENTATION,
+                    RemediationArtifact.StepStatus.SKIPPED,
+                ),
                 (RemediationArtifact.Step.OCR, RemediationArtifact.StepStatus.SKIPPED),
                 (RemediationArtifact.Step.FONT_REPAIR, RemediationArtifact.StepStatus.SKIPPED),
                 (
@@ -76,6 +84,11 @@ class ProcessRemediationTaskTests(TestCase):
             },
         )
 
+    def test_pages_are_turned_after_precheck_and_before_ocr(self) -> None:
+        first_three = PIPELINE_STEPS[:3]
+
+        self.assertEqual(first_three, [PrecheckService, PageOrientationService, OCRService])
+
     def test_raises_for_unknown_remediation(self) -> None:
         result = process_remediation.enqueue("00000000-0000-0000-0000-000000000000")
 
@@ -83,6 +96,7 @@ class ProcessRemediationTaskTests(TestCase):
 
     @override_settings(
         RUN_PRECHECK=True,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,
@@ -116,6 +130,7 @@ class ProcessRemediationTaskTests(TestCase):
 
     @override_settings(
         RUN_PRECHECK=True,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,
@@ -268,6 +283,7 @@ class ProcessRemediationTaskTests(TestCase):
 
     @override_settings(
         RUN_PRECHECK=True,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,
@@ -349,6 +365,7 @@ class ProcessRemediationTaskTests(TestCase):
 
     @override_settings(
         RUN_PRECHECK=True,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,
@@ -383,6 +400,7 @@ class ProcessRemediationTaskTests(TestCase):
 
     @override_settings(
         RUN_PRECHECK=True,
+        RUN_PAGE_ORIENTATION=False,
         RUN_OCR=False,
         RUN_FONT_REPAIR=False,
         RUN_FINALIZE_METADATA=False,

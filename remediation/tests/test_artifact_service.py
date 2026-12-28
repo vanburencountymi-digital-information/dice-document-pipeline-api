@@ -20,6 +20,7 @@ from remediation.adapters.alt_text.pike_pdf import (
 from remediation.adapters.base import (
     AdapterError,
     FigureCandidate,
+    TurnResult,
     VerificationOutcome,
 )
 from remediation.adapters.content_check.pike_pdf import (
@@ -31,6 +32,7 @@ from remediation.adapters.font_repair.pike_pdf import (
 from remediation.adapters.link.pike_pdf import PikePdfAdapter as LinkPikePdfAdapter
 from remediation.adapters.metadata.pike_pdf import PikePdfAdapter
 from remediation.adapters.ocr.open_data_loader import OpenDataLoaderAdapter
+from remediation.adapters.page_orientation.tesseract import TesseractAdapter
 from remediation.adapters.verification.vera_pdf import VeraPDFAdapter
 from remediation.models import (
     Remediation,
@@ -46,6 +48,8 @@ from remediation.services.artifact_service import (
     LinkService,
     MetadataService,
     OCRService,
+    PageOrientationService,
+    TransformService,
 )
 from remediation.services.remediation_service import RemediationService
 from remediation.services.verification_service import PrecheckService
@@ -154,6 +158,81 @@ class ArtifactServiceTests(TestCase):
 
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.SKIPPED)
         self.assertEqual(artifact.error, "RUN_OCR is disabled")
+
+
+class _UnchangedService(TransformService):
+    """A `TransformService` whose tool finds nothing to change."""
+
+    step = RemediationArtifact.Step.LINK_TAG
+
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> None:
+        return None
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class TransformServiceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.remediation = RemediationFactory(with_stored_file=True)
+
+    @patch.object(_UnchangedService, "persist_output", autospec=True, spec_set=True)
+    def test_unchanged_file_completes_the_step_without_an_upload(self, persist_output) -> None:
+        source = self.remediation.source_pdf_uri
+
+        result = _UnchangedService().run(self.remediation, pdf_uri=source)
+
+        self.assertEqual(result, source)
+        persist_output.assert_not_called()
+        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.LINK_TAG)
+        self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
+        self.assertEqual(artifact.output_uri, source)
+
+    def test_a_step_without_transform_cannot_be_made(self) -> None:
+        class Forgetful(TransformService):
+            step = RemediationArtifact.Step.LINK_TAG
+
+        with self.assertRaises(TypeError):
+            Forgetful()  # type: ignore[abstract]
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class PageOrientationServiceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.remediation = RemediationFactory(with_stored_file=True)
+
+    def setUp(self) -> None:
+        self.adapter = create_autospec(TesseractAdapter, spec_set=True)
+
+    def _run(self) -> str:
+        return PageOrientationService(adapter=self.adapter).run(
+            self.remediation, pdf_uri=self.remediation.source_pdf_uri
+        )
+
+    def _artifact(self) -> RemediationArtifact:
+        return self.remediation.artifacts.get(step=RemediationArtifact.Step.PAGE_ORIENTATION)
+
+    def test_turned_pages_are_saved_and_named_in_the_log(self) -> None:
+        write = fake_adapter_output(filename="test.pdf")
+        self.adapter.turn_upright.side_effect = lambda path, *, output_dir: TurnResult(
+            write(output_dir=output_dir), [2, 5]
+        )
+
+        with self.assertLogs("remediation.services.artifact_service", level="INFO") as logs:
+            result = self._run()
+
+        self.assertIn(f"/{self.remediation.id}/page_orientation/", result)
+        self.assertEqual(self._artifact().output_uri, result)
+        self.assertIn("turned pages [2, 5] upright", logs.output[0])
+
+    def test_nothing_to_turn_hands_the_input_on(self) -> None:
+        self.adapter.turn_upright.return_value = None
+
+        result = self._run()
+
+        self.assertEqual(result, self.remediation.source_pdf_uri)
+        self.assertEqual(self._artifact().status, RemediationArtifact.StepStatus.COMPLETED)
+        self.assertEqual(self._artifact().output_uri, self.remediation.source_pdf_uri)
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
@@ -478,6 +557,13 @@ class ContentCheckServiceTests(TestCase):
 # Every step whose `run()` is "call one adapter method, persist/return a URI" — shared by
 # the adapter-error and already-completed tests below.
 SINGLE_ADAPTER_STEPS = [
+    (
+        "page_orientation",
+        PageOrientationService,
+        TesseractAdapter,
+        "turn_upright",
+        RemediationArtifact.Step.PAGE_ORIENTATION,
+    ),
     ("ocr", OCRService, OpenDataLoaderAdapter, "extract", RemediationArtifact.Step.OCR),
     (
         "font_repair",
