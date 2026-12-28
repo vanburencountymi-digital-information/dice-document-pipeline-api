@@ -19,7 +19,12 @@ from remediation.adapters.alt_text.claude_vision import ClaudeVisionClient
 from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
-from remediation.adapters.base import Adapter, AdapterError, TurnResult
+from remediation.adapters.base import (
+    Adapter,
+    AdapterError,
+    NoDescriptionError,
+    TurnResult,
+)
 from remediation.adapters.content_check.pike_pdf import (
     PikePdfAdapter as ContentCheckPikePdfAdapter,
 )
@@ -1606,7 +1611,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_returns_stripped_text_from_response(self, mock_anthropic_cls) -> None:
         mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
-            content=[SimpleNamespace(text="  A red square.  ")]
+            content=[SimpleNamespace(type="text", text="  A red square.  ")]
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
@@ -1616,10 +1621,45 @@ class ClaudeVisionClientTests(SimpleTestCase):
         self.assertEqual(result, "A red square.")
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
+    def test_describe_reads_the_text_block_after_a_thinking_block(self, mock_anthropic_cls) -> None:
+        mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
+            content=[
+                SimpleNamespace(type="thinking", thinking="Looking at the image."),
+                SimpleNamespace(type="text", text="A red square."),
+            ]
+        )
+
+        result = ClaudeVisionClient(api_key="test-key").describe(
+            b"fake-bytes", media_type="image/png", document_title="", page_number=1
+        )
+
+        self.assertEqual(result, "A red square.")
+
+    @parameterized.expand(
+        [
+            ("only_thinking", [SimpleNamespace(type="thinking", thinking="Hm.")], "max_tokens"),
+            ("blank_text", [SimpleNamespace(type="text", text="  ")], "end_turn"),
+            ("no_blocks", [], "refusal"),
+        ]
+    )
+    @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
+    def test_describe_raises_no_description_error_when_reply_has_no_text(
+        self, _name, content, stop_reason, mock_anthropic_cls
+    ) -> None:
+        mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
+            content=content, stop_reason=stop_reason
+        )
+
+        with self.assertRaisesMessage(NoDescriptionError, stop_reason):
+            ClaudeVisionClient(api_key="test-key").describe(
+                b"fake-bytes", media_type="image/png", document_title="", page_number=1
+            )
+
+    @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_sends_image_and_context_in_prompt(self, mock_anthropic_cls) -> None:
         mock_client = mock_anthropic_cls.return_value
         mock_client.messages.create.return_value = SimpleNamespace(
-            content=[SimpleNamespace(text="ok")]
+            content=[SimpleNamespace(type="text", text="ok")]
         )
 
         ClaudeVisionClient(api_key="test-key", model="claude-sonnet-5").describe(

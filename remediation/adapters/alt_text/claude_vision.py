@@ -3,10 +3,12 @@ import base64
 import anthropic
 from anthropic.types import ImageBlockParam, MessageParam, TextBlockParam
 
-from remediation.adapters.base import AltTextClient, ImageMediaType
+from remediation.adapters.base import AltTextClient, ImageMediaType, NoDescriptionError
 
 DEFAULT_MODEL = "claude-sonnet-5"
-MAX_ALT_TEXT_TOKENS = 200
+# A ceiling, not a target: it covers any thinking as well as the description, which the prompt
+# keeps short. Too low and the reply is empty or cut off mid-sentence.
+MAX_ALT_TEXT_TOKENS = 1024
 
 
 class ClaudeVisionClient(AltTextClient):
@@ -73,9 +75,14 @@ class ClaudeVisionClient(AltTextClient):
         except Exception as exc:
             self.raise_adapter_error(f"Claude Vision request failed: {exc}")
 
-        block = response.content[0]
-        text = getattr(block, "text", "")
-        return text.strip()
+        # The reply can open with a thinking block, so the text is not always the first one.
+        text = next((block.text for block in response.content if block.type == "text"), "").strip()
+        if not text:
+            # An empty description would be skipped on write, leaving the figure's placeholder.
+            raise NoDescriptionError(
+                f"Claude Vision returned no text (stop_reason: {response.stop_reason})"
+            )
+        return text
 
     def _get_client(self) -> anthropic.Anthropic:
         if self._client is None:

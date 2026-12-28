@@ -14,6 +14,10 @@ class AdapterError(Exception):
     """Base error class - step is clear from the pipeline itself."""
 
 
+class NoDescriptionError(AdapterError):
+    """The vision API answered, but with no text. Only that figure is affected."""
+
+
 class Adapter(ABC):
     """Base class for adapters (package) and clients (outside APIs)"""
 
@@ -149,7 +153,10 @@ class AltTextClient(Adapter):
         document_title: str,
         page_number: int,
     ) -> str:
-        pass
+        """Takes: the image, its media type, the document title and the page number.
+        Returns: non-empty alt text. Raises `NoDescriptionError` if the API answers with no
+        text, and `AdapterError` if the call itself fails.
+        """
 
 
 class ContentCheckAdapter(Adapter):

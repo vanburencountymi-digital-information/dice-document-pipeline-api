@@ -20,6 +20,7 @@ from remediation.adapters.alt_text.pike_pdf import (
 from remediation.adapters.base import (
     AdapterError,
     FigureCandidate,
+    NoDescriptionError,
     TurnResult,
     VerificationOutcome,
 )
@@ -485,6 +486,33 @@ class AltTextServiceTests(TestCase):
         artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.FAILED)
         self.assertEqual(artifact.error, "boom")
+
+    def test_run_skips_and_reports_only_the_figure_with_no_description(self) -> None:
+        self.adapter.collect_figures.return_value = [
+            FigureCandidate(
+                ref=(0, fig_n),
+                page_number=1,
+                image_bytes=b"a",
+                media_type="image/png",
+                decorative=False,
+            )
+            for fig_n in range(2)
+        ]
+        self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
+        no_description = NoDescriptionError("no text")
+        self.client.describe.side_effect = [no_description, "a red square"]
+        error_logging = create_autospec(ErrorLoggingClient, instance=True, spec_set=True)
+
+        AltTextService(adapter=self.adapter, client=self.client, error_logging=error_logging).run(
+            self.remediation, pdf_uri=self.remediation.source_pdf_uri
+        )
+
+        alt_by_ref = self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"]
+        self.assertEqual(alt_by_ref, {(0, 1): "a red square"})
+        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
+        self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
+        error_logging.report_exception.assert_called_once()
+        self.assertIs(error_logging.report_exception.call_args.args[0], no_description)
 
     def test_run_records_failed_artifact_and_continues_on_describe_error(self) -> None:
         self.adapter.collect_figures.return_value = [

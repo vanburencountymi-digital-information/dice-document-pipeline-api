@@ -23,6 +23,7 @@ from remediation.adapters.base import (
     FontRepairAdapter,
     LinkAdapter,
     MetadataAdapter,
+    NoDescriptionError,
     OCRAdapter,
     PageOrientationAdapter,
 )
@@ -372,12 +373,22 @@ class AltTextService(TransformService):
             if candidate.decorative:
                 alt_by_ref[candidate.ref] = ""
                 continue
-            alt_by_ref[candidate.ref] = self.client.describe(
-                candidate.image_bytes,
-                media_type=candidate.media_type,
-                document_title=document_title,
-                page_number=candidate.page_number,
-            )
+            try:
+                alt_by_ref[candidate.ref] = self.client.describe(
+                    candidate.image_bytes,
+                    media_type=candidate.media_type,
+                    document_title=document_title,
+                    page_number=candidate.page_number,
+                )
+            except NoDescriptionError as exc:
+                # One empty reply must not throw away the other figures' descriptions.
+                LOGGER.warning(
+                    "remediation %s: no description for a figure on page %s: %s",
+                    remediation.id,
+                    candidate.page_number,
+                    exc,
+                )
+                self.report_exception(exc, remediation)
         return self.adapter.write_alt_text(pdf_path, output_dir=output_dir, alt_by_ref=alt_by_ref)
 
 
