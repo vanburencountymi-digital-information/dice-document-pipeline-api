@@ -1,6 +1,7 @@
 import logging
 import os
 import tempfile
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -75,6 +76,16 @@ class ArtifactService:
             },
         )
 
+    def record_failure(self, remediation: Remediation, exc: Exception) -> None:
+        """Logs and reports what stopped this step, and marks it failed. Call from the
+        `except` block that caught `exc`, so the log gets its traceback.
+
+        Takes: the attempt and the exception that stopped this step.
+        """
+        LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
+        self.report_exception(exc, remediation)
+        self.mark_failed(remediation, str(exc))
+
     def construct_output_dir(self, remediation: Remediation) -> str:
         """This step's own storage-key prefix for one remediation attempt (ADR 0008):
         `remediations/<service_account_id>/<content_hash>/<remediation_id>/<step>/`.
@@ -133,7 +144,8 @@ class ArtifactService:
     def run(self, remediation: Remediation, *, pdf_uri: str) -> str:
         """Runs this step, unless it already completed for `remediation` (ADR 0019) — then
         `resume_completed` stands in for it, so a redelivered task never redoes finished work.
-        Subclasses put their actual work in `_run`.
+        Subclasses put their actual work in `_run`, or, if they rewrite the PDF, in
+        `TransformService.transform`.
         """
         existing_output_uri = self.completed_output_uri(remediation)
         if existing_output_uri is not None:
@@ -175,7 +187,42 @@ class ArtifactService:
         return self._mark_status(remediation, RemediationArtifact.StepStatus.FAILED, error=error)
 
 
-class OCRService(ArtifactService):
+class TransformService(ArtifactService, ABC):
+    """A step that rewrites the PDF. Subclasses set `step` and do the rewrite in `transform`;
+    copying the file in, saving the result and recording the outcome happen here.
+
+    A failed rewrite never stops the pipeline: the input is handed on to the next step.
+    """
+
+    @abstractmethod
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str | None:
+        """Takes: the attempt, a local copy of the PDF and a folder to write into.
+        Returns: the new file's path, or None if there was nothing to change.
+        """
+
+    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
+        try:
+            with (
+                self.local_input_copy(pdf_uri) as pdf_path,
+                tempfile.TemporaryDirectory() as local_output_dir,
+            ):
+                output_path = self.transform(remediation, pdf_path, output_dir=local_output_dir)
+                if output_path is None:
+                    output_uri = pdf_uri
+                else:
+                    dest_uri = (
+                        f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
+                    )
+                    output_uri = self.persist_output(output_path, dest_uri)
+        except Exception as exc:
+            self.record_failure(remediation, exc)
+            return pdf_uri
+
+        self.mark_completed(remediation, output_uri=output_uri)
+        return output_uri
+
+
+class OCRService(TransformService):
     """OCR + tagging in one call (ADR 0045). Produces the tagged PDF directly."""
 
     step = RemediationArtifact.Step.OCR
@@ -190,28 +237,11 @@ class OCRService(ArtifactService):
             hybrid_url=settings.OPENDATALOADER_HYBRID_URL
         )
 
-    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
-        try:
-            with (
-                self.local_input_copy(pdf_uri) as pdf_path,
-                tempfile.TemporaryDirectory() as local_output_dir,
-            ):
-                output_path = self.adapter.extract(pdf_path, output_dir=local_output_dir)
-                dest_uri = (
-                    f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
-                )
-                output_uri = self.persist_output(output_path, dest_uri)
-        except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
-            return pdf_uri
-
-        self.mark_completed(remediation, output_uri=output_uri)
-        return output_uri
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
+        return self.adapter.extract(pdf_path, output_dir=output_dir)
 
 
-class FontRepairService(ArtifactService):
+class FontRepairService(TransformService):
     """Recovers missing `/ToUnicode` mappings on embedded fonts whose character codes are
     shifted from true Unicode by a constant, per-font offset — see the font-repair plan for the
     full root-cause writeup. Doesn't touch tag structure or metadata; purely a font-dictionary
@@ -228,25 +258,8 @@ class FontRepairService(ArtifactService):
         super().__init__(error_logging)
         self.adapter = adapter or FontRepairPikePdfAdapter()
 
-    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
-        try:
-            with (
-                self.local_input_copy(pdf_uri) as pdf_path,
-                tempfile.TemporaryDirectory() as local_output_dir,
-            ):
-                output_path = self.adapter.repair(pdf_path, output_dir=local_output_dir)
-                dest_uri = (
-                    f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
-                )
-                output_uri = self.persist_output(output_path, dest_uri)
-        except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
-            return pdf_uri
-
-        self.mark_completed(remediation, output_uri=output_uri)
-        return output_uri
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
+        return self.adapter.repair(pdf_path, output_dir=output_dir)
 
 
 DEFAULT_TITLE = "Untitled document"
@@ -262,7 +275,7 @@ def _derive_title(remediation: Remediation) -> str:
     return stem or DEFAULT_TITLE
 
 
-class MetadataService(ArtifactService):
+class MetadataService(TransformService):
     """Normalizes accessibility metadata OpenDataLoader's tagging leaves incomplete —
     `MarkInfo`/`Lang`/title/tab-order (ADR 0003 stage 3), via pikepdf. Doesn't touch tag
     structure; see ADR 0010 for why this step is `finalize_metadata`, not `finalize_tags`.
@@ -278,33 +291,16 @@ class MetadataService(ArtifactService):
         super().__init__(error_logging)
         self.adapter = adapter or PikePdfAdapter()
 
-    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
-        try:
-            with (
-                self.local_input_copy(pdf_uri) as pdf_path,
-                tempfile.TemporaryDirectory() as local_output_dir,
-            ):
-                output_path = self.adapter.finalize(
-                    pdf_path,
-                    output_dir=local_output_dir,
-                    title=_derive_title(remediation),
-                    lang=settings.LANGUAGE_CODE,
-                )
-                dest_uri = (
-                    f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
-                )
-                output_uri = self.persist_output(output_path, dest_uri)
-        except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
-            return pdf_uri
-
-        self.mark_completed(remediation, output_uri=output_uri)
-        return output_uri
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
+        return self.adapter.finalize(
+            pdf_path,
+            output_dir=output_dir,
+            title=_derive_title(remediation),
+            lang=settings.LANGUAGE_CODE,
+        )
 
 
-class LinkService(ArtifactService):
+class LinkService(TransformService):
     """Gives every untagged `/Link` annotation a struct-tree presence (ADR 0003 stage 5,
     "Repair links"), via pikepdf. No title/lang derivation — this step only touches
     annotation/struct-tree wiring, not document metadata.
@@ -320,28 +316,11 @@ class LinkService(ArtifactService):
         super().__init__(error_logging)
         self.adapter = adapter or LinkPikePdfAdapter()
 
-    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
-        try:
-            with (
-                self.local_input_copy(pdf_uri) as pdf_path,
-                tempfile.TemporaryDirectory() as local_output_dir,
-            ):
-                output_path = self.adapter.repair(pdf_path, output_dir=local_output_dir)
-                dest_uri = (
-                    f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
-                )
-                output_uri = self.persist_output(output_path, dest_uri)
-        except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
-            return pdf_uri
-
-        self.mark_completed(remediation, output_uri=output_uri)
-        return output_uri
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
+        return self.adapter.repair(pdf_path, output_dir=output_dir)
 
 
-class AltTextService(ArtifactService):
+class AltTextService(TransformService):
     """Generates WCAG-standard `/Alt` descriptions for untagged, non-decorative `<Figure>`
     elements via Claude Vision (ADR 0003 stage 6, "Enrich figures"; ADR 0005). Splits PDF-
     side work (`AltTextAdapter`) from the vision-API call (`AltTextClient`) rather than one
@@ -363,41 +342,20 @@ class AltTextService(ArtifactService):
             api_key=settings.ANTHROPIC_API_KEY, model=settings.CLAUDE_VISION_MODEL
         )
 
-    def _run(self, remediation: Remediation, *, pdf_uri: str) -> str:
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
         document_title = _derive_title(remediation)
-
-        try:
-            with (
-                self.local_input_copy(pdf_uri) as pdf_path,
-                tempfile.TemporaryDirectory() as local_output_dir,
-            ):
-                candidates = self.adapter.collect_figures(pdf_path)
-                alt_by_ref: dict[tuple[int, int], str] = {}
-                for candidate in candidates:
-                    if candidate.decorative:
-                        alt_by_ref[candidate.ref] = ""
-                        continue
-                    alt_by_ref[candidate.ref] = self.client.describe(
-                        candidate.image_bytes,
-                        media_type=candidate.media_type,
-                        document_title=document_title,
-                        page_number=candidate.page_number,
-                    )
-                output_path = self.adapter.write_alt_text(
-                    pdf_path, output_dir=local_output_dir, alt_by_ref=alt_by_ref
-                )
-                dest_uri = (
-                    f"{self.construct_output_dir(remediation)}{os.path.basename(output_path)}"
-                )
-                output_uri = self.persist_output(output_path, dest_uri)
-        except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
-            return pdf_uri
-
-        self.mark_completed(remediation, output_uri=output_uri)
-        return output_uri
+        alt_by_ref: dict[tuple[int, int], str] = {}
+        for candidate in self.adapter.collect_figures(pdf_path):
+            if candidate.decorative:
+                alt_by_ref[candidate.ref] = ""
+                continue
+            alt_by_ref[candidate.ref] = self.client.describe(
+                candidate.image_bytes,
+                media_type=candidate.media_type,
+                document_title=document_title,
+                page_number=candidate.page_number,
+            )
+        return self.adapter.write_alt_text(pdf_path, output_dir=output_dir, alt_by_ref=alt_by_ref)
 
 
 class ContentCheckService(ArtifactService):
@@ -420,9 +378,7 @@ class ContentCheckService(ArtifactService):
             with self.local_input_copy(pdf_uri) as pdf_path:
                 manual_review_items = self.adapter.check(pdf_path)
         except Exception as exc:
-            LOGGER.exception("remediation %s: %s failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
+            self.record_failure(remediation, exc)
             return pdf_uri
 
         # A redelivered step may find the row already saved (ADR 0019).

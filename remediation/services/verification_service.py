@@ -1,5 +1,3 @@
-import logging
-
 from common.error_logging.client import ErrorLoggingClient
 from remediation.adapters.base import VerificationAdapter
 from remediation.adapters.verification.severity import SEVERITY_RANK, Severity
@@ -11,8 +9,6 @@ from remediation.models import (
 )
 from remediation.services.artifact_service import ArtifactService
 from remediation.verification_types import FailedRule, FailedRuleDict
-
-LOGGER = logging.getLogger(__name__)
 
 
 def _format_failure_summary(failed_rules: list[FailedRule]) -> str:
@@ -102,9 +98,7 @@ class VerificationService(ArtifactService):
             with self.local_input_copy(pdf_uri) as pdf_path:
                 outcome = self.adapter.validate(pdf_path)
         except Exception as exc:
-            LOGGER.exception("remediation %s: %s adapter failed", remediation.id, self.step)
-            self.report_exception(exc, remediation)
-            self.mark_failed(remediation, str(exc))
+            self.record_failure(remediation, exc)
             self.handle_verification_error(str(exc))
             return pdf_uri
 

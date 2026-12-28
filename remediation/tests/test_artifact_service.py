@@ -46,6 +46,7 @@ from remediation.services.artifact_service import (
     LinkService,
     MetadataService,
     OCRService,
+    TransformService,
 )
 from remediation.services.remediation_service import RemediationService
 from remediation.services.verification_service import PrecheckService
@@ -154,6 +155,41 @@ class ArtifactServiceTests(TestCase):
 
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.SKIPPED)
         self.assertEqual(artifact.error, "RUN_OCR is disabled")
+
+
+class _UnchangedService(TransformService):
+    """A `TransformService` whose tool finds nothing to change."""
+
+    step = RemediationArtifact.Step.LINK_TAG
+
+    def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> None:
+        return None
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class TransformServiceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.remediation = RemediationFactory(with_stored_file=True)
+
+    @patch.object(_UnchangedService, "persist_output", autospec=True, spec_set=True)
+    def test_unchanged_file_completes_the_step_without_an_upload(self, persist_output) -> None:
+        source = self.remediation.source_pdf_uri
+
+        result = _UnchangedService().run(self.remediation, pdf_uri=source)
+
+        self.assertEqual(result, source)
+        persist_output.assert_not_called()
+        artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.LINK_TAG)
+        self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
+        self.assertEqual(artifact.output_uri, source)
+
+    def test_a_step_without_transform_cannot_be_made(self) -> None:
+        class Forgetful(TransformService):
+            step = RemediationArtifact.Step.LINK_TAG
+
+        with self.assertRaises(TypeError):
+            Forgetful()  # type: ignore[abstract]
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
