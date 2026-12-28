@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v5.21.0 (2026-12-28)
+
+### Features
+
+- Turn sideways and upside-down scans upright before OCR (DIC-3514)
+  ([#65](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/65),
+  [`a4f37bc`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/a4f37bc48aae4b1dc62f73ee8ed42f1a9547f2cd))
+
+### Refactoring
+
+- Share the rewrite and failure handling between pipeline steps (DIC-3514)
+  ([#65](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/65),
+  [`a4f37bc`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/a4f37bc48aae4b1dc62f73ee8ed42f1a9547f2cd))
+
+
 ## v5.20.0 (2026-12-23)
 
 ### Documentation
