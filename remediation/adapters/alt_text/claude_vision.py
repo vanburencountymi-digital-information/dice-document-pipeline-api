@@ -77,10 +77,12 @@ class ClaudeVisionClient(AltTextClient):
 
         # The reply can open with a thinking block, so the text is not always the first one.
         text = next((block.text for block in response.content if block.type == "text"), "").strip()
-        if not text:
-            # An empty description would be skipped on write, leaving the figure's placeholder.
+        # Anything but "end_turn" means Claude did not finish (cut off at the token limit, or
+        # refused), and half a sentence is not a description.
+        if not text or response.stop_reason != "end_turn":
             raise NoDescriptionError(
-                f"Claude Vision returned no text (stop_reason: {response.stop_reason})"
+                f"Claude Vision returned no complete description "
+                f"(stop_reason: {response.stop_reason})"
             )
         return text
 

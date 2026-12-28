@@ -41,6 +41,7 @@ from remediation.adapters.page_orientation.tesseract import (
 )
 from remediation.adapters.verification.severity import Severity
 from remediation.adapters.verification.vera_pdf import VeraPDFAdapter
+from remediation.tests.factories import ClaudeReplyFactory
 from remediation.tests.helpers import build_shape_font, make_scan_pdf
 from remediation.verification_types import FailedRule
 
@@ -1610,7 +1611,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
     # it actually returns), so an autospec'd mock has no `.messages.create` to configure.
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_returns_stripped_text_from_response(self, mock_anthropic_cls) -> None:
-        mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
+        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
             content=[SimpleNamespace(type="text", text="  A red square.  ")]
         )
 
@@ -1622,7 +1623,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_reads_the_text_block_after_a_thinking_block(self, mock_anthropic_cls) -> None:
-        mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
+        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
             content=[
                 SimpleNamespace(type="thinking", thinking="Looking at the image."),
                 SimpleNamespace(type="text", text="A red square."),
@@ -1640,13 +1641,15 @@ class ClaudeVisionClientTests(SimpleTestCase):
             ("only_thinking", [SimpleNamespace(type="thinking", thinking="Hm.")], "max_tokens"),
             ("blank_text", [SimpleNamespace(type="text", text="  ")], "end_turn"),
             ("no_blocks", [], "refusal"),
+            ("cut_off", [SimpleNamespace(type="text", text="A bar chart of")], "max_tokens"),
+            ("refused_part_way", [SimpleNamespace(type="text", text="A photo of")], "refusal"),
         ]
     )
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
-    def test_describe_raises_no_description_error_when_reply_has_no_text(
+    def test_describe_raises_no_description_error_without_a_complete_description(
         self, _name, content, stop_reason, mock_anthropic_cls
     ) -> None:
-        mock_anthropic_cls.return_value.messages.create.return_value = SimpleNamespace(
+        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
             content=content, stop_reason=stop_reason
         )
 
@@ -1658,9 +1661,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_sends_image_and_context_in_prompt(self, mock_anthropic_cls) -> None:
         mock_client = mock_anthropic_cls.return_value
-        mock_client.messages.create.return_value = SimpleNamespace(
-            content=[SimpleNamespace(type="text", text="ok")]
-        )
+        mock_client.messages.create.return_value = ClaudeReplyFactory()
 
         ClaudeVisionClient(api_key="test-key", model="claude-sonnet-5").describe(
             b"fake-bytes", media_type="image/png", document_title="Test Doc", page_number=3

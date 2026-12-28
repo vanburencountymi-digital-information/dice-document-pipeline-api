@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import factory
 from django.core.files.uploadedfile import SimpleUploadedFile
 
@@ -101,3 +103,13 @@ class PdfUploadFactory(factory.Factory):
     name = "test.pdf"
     content = b"%PDF-1.4 fake content"
     content_type = "application/pdf"
+
+
+class ClaudeReplyFactory(factory.Factory):
+    """The parts of an Anthropic `Message` that `ClaudeVisionClient` reads."""
+
+    class Meta:
+        model = SimpleNamespace
+
+    content = factory.LazyFunction(lambda: [SimpleNamespace(type="text", text="A red square.")])
+    stop_reason = "end_turn"

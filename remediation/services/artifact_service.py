@@ -381,7 +381,7 @@ class AltTextService(TransformService):
                     page_number=candidate.page_number,
                 )
             except NoDescriptionError as exc:
-                # One empty reply must not throw away the other figures' descriptions.
+                # One incomplete reply must not throw away the other figures' descriptions.
                 LOGGER.warning(
                     "remediation %s: no description for a figure on page %s: %s",
                     remediation.id,

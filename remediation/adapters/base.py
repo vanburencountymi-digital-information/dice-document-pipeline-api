@@ -15,7 +15,8 @@ class AdapterError(Exception):
 
 
 class NoDescriptionError(AdapterError):
-    """The vision API answered, but with no text. Only that figure is affected."""
+    """The vision API answered, but with no complete description. Only that figure is
+    affected."""
 
 
 class Adapter(ABC):
@@ -154,8 +155,8 @@ class AltTextClient(Adapter):
         page_number: int,
     ) -> str:
         """Takes: the image, its media type, the document title and the page number.
-        Returns: non-empty alt text. Raises `NoDescriptionError` if the API answers with no
-        text, and `AdapterError` if the call itself fails.
+        Returns: complete, non-empty alt text. Raises `NoDescriptionError` if the API answers
+        with no text or an unfinished one, and `AdapterError` if the call itself fails.
         """
 
 
