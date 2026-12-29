@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+
 import factory
 from django.core.files.uploadedfile import SimpleUploadedFile
 
@@ -101,3 +104,24 @@ class PdfUploadFactory(factory.Factory):
     name = "test.pdf"
     content = b"%PDF-1.4 fake content"
     content_type = "application/pdf"
+
+
+def _claude_reply_content(description: str, *, is_decorative: bool = False) -> list:
+    """Takes: what Claude said about an image. Returns: the content blocks of that reply."""
+    reply = {"is_decorative": is_decorative, "description": description}
+    return [SimpleNamespace(type="text", text=json.dumps(reply))]
+
+
+class ClaudeReplyFactory(factory.Factory):
+    """The parts of an Anthropic `Message` that `ClaudeVisionClient` reads."""
+
+    class Meta:
+        model = SimpleNamespace
+
+    content = factory.LazyFunction(lambda: _claude_reply_content("A red square."))
+    stop_reason = "end_turn"
+
+    @classmethod
+    def describing(cls, description: str, *, is_decorative: bool = False) -> SimpleNamespace:
+        """Takes: what Claude said about an image. Returns: the reply that says it."""
+        return cls(content=_claude_reply_content(description, is_decorative=is_decorative))

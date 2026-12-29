@@ -27,6 +27,13 @@ from typing import Any
 import pikepdf
 import pymupdf as fitz
 
+from remediation.marked_content import (
+    MAX_STRUCT_TREE_DEPTH,
+    first_visit,
+    kids_if_list_unwalked,
+    marked_content_mcid,
+    struct_kids,
+)
 from remediation.ocr_truth import compare_scores, score_pdf
 
 HEADING_TAGS = {"/H", "/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
@@ -49,13 +56,6 @@ WORSE_IF_LOWER = ("headings",)
 # Shown in a comparison, but a change is not automatically bad (more lists might be a
 # split list or a newly found list), so it never fails a check on its own.
 NEUTRAL = ("words", "lists", "list_items", "tables", "figures", "links", "words_added_to_source")
-
-
-def _kids(node: pikepdf.Object) -> list[Any]:
-    kids = node.get("/K")
-    if kids is None:
-        return []
-    return list(kids) if isinstance(kids, pikepdf.Array) else [kids]
 
 
 @dataclass
@@ -89,8 +89,13 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
         page.objgen: number for number, page in enumerate(pdf.pages, start=1)
     }
 
-    def visit(node: pikepdf.Dictionary, page: int | None) -> int:
+    seen: set[tuple[int, int]] = set()
+
+    def visit(node: pikepdf.Dictionary, page: int | None, depth: int = 0) -> int:
         """Returns how many TH cells sit under `node`, so a Table can tell if it has any."""
+        if depth > MAX_STRUCT_TREE_DEPTH or not first_visit(node, seen):
+            return 0
+        kids = kids_if_list_unwalked(node, seen) or []
         tag = str(node.get("/S", ""))
         page_ref = node.get("/Pg")
         if page_ref is not None:
@@ -105,7 +110,7 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
                 target.list_sizes.append(
                     sum(
                         1
-                        for k in _kids(node)
+                        for k in kids
                         if isinstance(k, pikepdf.Dictionary) and str(k.get("/S", "")) == "/LI"
                     )
                 )
@@ -121,9 +126,9 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
             elif tag == "/Link":
                 target.links += 1
         headers = 1 if tag == "/TH" else 0
-        for kid in _kids(node):
+        for kid in kids:
             if isinstance(kid, pikepdf.Dictionary):
-                headers += visit(kid, page)
+                headers += visit(kid, page, depth + 1)
         if target is not None:
             if tag == "/TH":
                 target.header_cells += 1
@@ -131,7 +136,7 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
                 target.tables_without_headers += 1
         return headers
 
-    for kid in _kids(root):
+    for kid in struct_kids(root):
         if isinstance(kid, pikepdf.Dictionary):
             visit(kid, None)
     return pages, order
@@ -153,14 +158,7 @@ def _marked_as(operands: Any, resources: pikepdf.Object | None) -> Mark | None:
     """
     if str(operands[0]) == "/Artifact":
         return Mark.ARTIFACT
-    if len(operands) < 2:
-        return None
-    properties = operands[1]
-    if isinstance(properties, pikepdf.Name):
-        named = resources.get("/Properties") if resources is not None else None
-        properties = named.get(str(properties)) if named is not None else None
-    has_mcid = properties is not None and "/MCID" in properties
-    return Mark.TAGGED if has_mcid else None
+    return Mark.TAGGED if marked_content_mcid(operands, resources) is not None else None
 
 
 def _strip_tagged_text(

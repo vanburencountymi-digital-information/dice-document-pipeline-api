@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from django.db import IntegrityError
 from django.test import SimpleTestCase, TestCase
 from parameterized import parameterized
 
 from remediation.models import (
     SHA256_HEX,
     SHA256_HEX_LENGTH,
+    CachedAltText,
     PipelineConfig,
     Remediation,
     RemediationSource,
@@ -48,6 +50,28 @@ class PipelineConfigTests(TestCase):
 
         self.assertEqual(PipelineConfig.objects.count(), 1)
         self.assertEqual(PipelineConfig.objects.get().retry_floor_version, "2.0.0")
+
+
+class CachedAltTextTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.service_account = RemediationFactory().service_account
+
+    @parameterized.expand(
+        [
+            ("says_nothing", {}),
+            ("empty_but_not_marked_decorative", {"is_decorative": False}),
+            ("decorative_with_text", {"is_decorative": True, "alt_text": "a seal"}),
+        ]
+    )
+    def test_refuses_a_row_that_is_not_clearly_one_thing(self, _name, fields) -> None:
+        with self.assertRaises(IntegrityError):
+            CachedAltText.objects.create(
+                service_account=self.service_account,
+                image_hash="a" * 64,
+                client_version="v",
+                **fields,
+            )
 
 
 class RemediationIsFinishedTests(SimpleTestCase):

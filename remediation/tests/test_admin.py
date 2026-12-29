@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from django.contrib.admin.sites import AdminSite
 from django.test import RequestFactory, TestCase
+from parameterized import parameterized
 
 from remediation.admin import PipelineConfigAdmin, PipelineConfigForm, RemediationAdmin
 from remediation.models import PipelineConfig, Remediation
-from remediation.tests.factories import PipelineConfigFactory, RemediationFactory
+from remediation.tests.factories import (
+    PipelineConfigFactory,
+    RemediationContentCheckFactory,
+    RemediationFactory,
+)
 
 
 class PipelineConfigFormTests(TestCase):
@@ -82,3 +87,26 @@ class RemediationAdminTests(TestCase):
         admin = RemediationAdmin(Remediation, AdminSite())
 
         self.assertIn("source", admin.readonly_fields)
+
+
+class RemediationAdminReviewItemsTests(TestCase):
+    def setUp(self) -> None:
+        self.admin = RemediationAdmin(Remediation, AdminSite())
+
+    def test_review_items_lists_each_item_on_its_own_line(self) -> None:
+        check = RemediationContentCheckFactory(manual_review_items=["First <item>", "Second"])
+
+        self.assertEqual(self.admin.review_items(check.remediation), "First &lt;item&gt;<br>Second")
+
+    @parameterized.expand([("checked", True, "Nothing"), ("unchecked", False, "Not checked")])
+    def test_review_items_says_when_there_are_none_because_it_was(
+        self, _name, checked, expected
+    ) -> None:
+        remediation = RemediationFactory()
+        if checked:
+            RemediationContentCheckFactory(remediation=remediation)
+
+        self.assertEqual(self.admin.review_items(remediation), expected)
+
+    def test_review_items_is_shown_on_the_job_page(self) -> None:
+        self.assertIn("review_items", self.admin.readonly_fields)

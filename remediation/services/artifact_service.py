@@ -17,12 +17,14 @@ from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
 from remediation.adapters.base import (
+    AltText,
     AltTextAdapter,
-    AltTextClient,
     ContentCheckAdapter,
+    FigureCandidate,
     FontRepairAdapter,
     LinkAdapter,
     MetadataAdapter,
+    NoDescriptionError,
     OCRAdapter,
     PageOrientationAdapter,
 )
@@ -42,6 +44,7 @@ from remediation.models import (
     RemediationArtifact,
     RemediationContentCheck,
 )
+from remediation.services.cached_alt_text_service import CachedAltTextService
 
 LOGGER = logging.getLogger(__name__)
 
@@ -289,7 +292,7 @@ DEFAULT_TITLE = "Untitled document"
 
 
 def _derive_title(remediation: Remediation) -> str:
-    """Shared by `MetadataService` (dc:title) and `AltTextService` (Claude prompt context).
+    """Used by `MetadataService` for dc:title.
 
     original_filename is blank on old rows predating that field, and callers can still
     pass "" — fall back rather than deriving an empty title.
@@ -344,41 +347,73 @@ class LinkService(TransformService):
 
 
 class AltTextService(TransformService):
-    """Generates WCAG-standard `/Alt` descriptions for untagged, non-decorative `<Figure>`
+    """Generates WCAG-standard `/Alt` descriptions for untagged `<Figure>`
     elements via Claude Vision (ADR 0003 stage 6, "Enrich figures"; ADR 0005). Splits PDF-
-    side work (`AltTextAdapter`) from the vision-API call (`AltTextClient`) rather than one
+    side work (`AltTextAdapter`) from the descriptions (`CachedAltTextService`) rather than one
     class doing both — this is the only stage that needs both an outside-package and an
     outside-API integration.
     """
 
     step = RemediationArtifact.Step.ALT_TEXT
+    # Bounds what one document can cost: each distinct image may be a paid call. Saved
+    # ones count too.
+    MAX_DISTINCT_IMAGES = 500
 
     def __init__(
         self,
         adapter: AltTextAdapter | None = None,
-        client: AltTextClient | None = None,
+        cache_service: CachedAltTextService | None = None,
         error_logging: ErrorLoggingClient | None = None,
     ) -> None:
         super().__init__(error_logging)
         self.adapter = adapter or AltTextPikePdfAdapter()
-        self.client = client or ClaudeVisionClient(
-            api_key=settings.ANTHROPIC_API_KEY, model=settings.CLAUDE_VISION_MODEL
+        self.cache_service = cache_service or CachedAltTextService(
+            ClaudeVisionClient(
+                api_key=settings.ANTHROPIC_API_KEY, model=settings.CLAUDE_VISION_MODEL
+            )
         )
 
     def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
-        document_title = _derive_title(remediation)
-        alt_by_ref: dict[tuple[int, int], str] = {}
+        alt_by_ref: dict[tuple[int, int], AltText] = {}
+        # One lookup or call per distinct image: a document can repeat the same bullet hundreds of
+        # times. None records that there was no answer, so it isn't asked for again.
+        answers: dict[bytes, AltText | None] = {}
+        figures_over_limit = 0
         for candidate in self.adapter.collect_figures(pdf_path):
-            if candidate.decorative:
-                alt_by_ref[candidate.ref] = ""
-                continue
-            alt_by_ref[candidate.ref] = self.client.describe(
-                candidate.image_bytes,
-                media_type=candidate.media_type,
-                document_title=document_title,
-                page_number=candidate.page_number,
+            if candidate.image_bytes not in answers:
+                if len(answers) >= self.MAX_DISTINCT_IMAGES:
+                    figures_over_limit += 1
+                    continue
+                answers[candidate.image_bytes] = self._describe(remediation, candidate)
+            answer = answers[candidate.image_bytes]
+            # "Decorative" about a whole page says nothing about the one figure on it.
+            if answer is not None and not (candidate.is_page_render and answer.is_decorative):
+                alt_by_ref[candidate.ref] = answer
+        if figures_over_limit:
+            LOGGER.warning(
+                "remediation %s: %s figures left without alt text, over the limit of %s images",
+                remediation.id,
+                figures_over_limit,
+                self.MAX_DISTINCT_IMAGES,
             )
         return self.adapter.write_alt_text(pdf_path, output_dir=output_dir, alt_by_ref=alt_by_ref)
+
+    def _describe(self, remediation: Remediation, candidate: FigureCandidate) -> AltText | None:
+        """Takes: the remediation and a figure. Returns: the saved
+        or newly asked alt text, or None if there is no complete one, which is reported.
+        """
+        try:
+            return self.cache_service.describe(remediation, candidate)
+        except NoDescriptionError as exc:
+            # One incomplete reply must not throw away the other figures' descriptions.
+            LOGGER.warning(
+                "remediation %s: no description for a figure on page %s: %s",
+                remediation.id,
+                candidate.page_number,
+                exc,
+            )
+            self.report_exception(exc, remediation)
+            return None
 
 
 class ContentCheckService(ArtifactService):
@@ -401,6 +436,8 @@ class ContentCheckService(ArtifactService):
             with self.local_input_copy(pdf_uri) as pdf_path:
                 manual_review_items = self.adapter.check(pdf_path)
         except Exception as exc:
+            # A list an earlier delivery saved is not about this run.
+            RemediationContentCheck.objects.filter(remediation=remediation).delete()
             self.record_failure(remediation, exc)
             return pdf_uri
 

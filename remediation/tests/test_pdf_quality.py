@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import pikepdf
 from django.test import SimpleTestCase
 from parameterized import parameterized
 
@@ -43,6 +44,43 @@ class AnalyzePdfTests(SimpleTestCase):
     def test_counts_heading_level_skips(self, _name: str, tags: list[Any], expected: int) -> None:
         report = self.analyze([{"text": SENTENCE, "tags": tags}])
         self.assertEqual(report["totals"]["heading_level_skips"], expected)
+
+    def test_counts_an_element_listed_twice_once(self) -> None:
+        path = make_tagged_pdf(self.dir / "shared.pdf", [{"text": SENTENCE, "tags": [("H1",)]}])
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            document = pdf.Root.StructTreeRoot.K
+            shared = pdf.make_indirect(document.K[0])
+            document.K = pikepdf.Array([shared, shared])
+            pdf.save(path)
+
+        self.assertEqual(analyze_pdf(path)["totals"]["headings"], 1)
+
+    def test_walks_a_shared_list_of_children_only_once(self) -> None:
+        path = make_tagged_pdf(self.dir / "array.pdf", [{"text": SENTENCE, "tags": [("H1",)]}])
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            document = pdf.Root.StructTreeRoot.K
+            heading = pikepdf.Dictionary(S=pikepdf.Name.H1, Pg=pdf.pages[0].obj)
+            shared = pdf.make_indirect(pikepdf.Array([heading]))
+            document.K = pikepdf.Array(
+                [
+                    pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect, K=shared))
+                    for _ in range(2)
+                ]
+            )
+            pdf.save(path)
+
+        self.assertEqual(analyze_pdf(path)["totals"]["headings"], 1)
+
+    def test_stops_at_the_depth_limit(self) -> None:
+        path = make_tagged_pdf(self.dir / "deep.pdf", [{"text": SENTENCE, "tags": [("H1",)]}])
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            element = pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect))
+            for _ in range(2000):
+                element = pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect, K=element))
+            pdf.Root.StructTreeRoot.K = element
+            pdf.save(path)
+
+        self.assertEqual(analyze_pdf(path)["totals"]["headings"], 0)
 
     def test_records_how_many_items_are_in_each_list(self) -> None:
         report = self.analyze([{"text": SENTENCE, "tags": [("L", 2), ("L", 3)]}])
