@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ from django.test import SimpleTestCase, override_settings
 from parameterized import parameterized
 from PIL import Image
 
-from remediation.adapters.alt_text.claude_vision import PROMPT, ClaudeVisionClient
+from remediation.adapters.alt_text.claude_vision import PROMPT, REPLY_SCHEMA, ClaudeVisionClient
 from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
@@ -1952,8 +1953,8 @@ class ClaudeVisionClientTests(SimpleTestCase):
     # it actually returns), so an autospec'd mock has no `.messages.create` to configure.
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_returns_stripped_text_from_response(self, mock_anthropic_cls) -> None:
-        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
-            content=[SimpleNamespace(type="text", text="  A red square.  ")]
+        mock_anthropic_cls.return_value.messages.create.return_value = (
+            ClaudeReplyFactory.describing("  A red square.  ")
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
@@ -1967,7 +1968,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
         mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
             content=[
                 SimpleNamespace(type="thinking", thinking="Looking at the image."),
-                SimpleNamespace(type="text", text="A red square."),
+                *ClaudeReplyFactory.describing("A red square.").content,
             ]
         )
 
@@ -1981,6 +1982,19 @@ class ClaudeVisionClientTests(SimpleTestCase):
         [
             ("only_thinking", [SimpleNamespace(type="thinking", thinking="Hm.")], "max_tokens"),
             ("blank_text", [SimpleNamespace(type="text", text="  ")], "end_turn"),
+            ("not_json", [SimpleNamespace(type="text", text="A red square.")], "end_turn"),
+            ("not_an_object", [SimpleNamespace(type="text", text="[]")], "end_turn"),
+            ("fields_missing", [SimpleNamespace(type="text", text="{}")], "end_turn"),
+            ("blank_description", ClaudeReplyFactory.describing("  ").content, "end_turn"),
+            # A database cannot store either character, which would fail every figure.
+            ("null_character", ClaudeReplyFactory.describing("a\x00seal").content, "end_turn"),
+            ("half_a_character", ClaudeReplyFactory.describing("a\ud800seal").content, "end_turn"),
+            # Truthy, but not a yes: it must not hide the image.
+            (
+                "decorative_as_text",
+                ClaudeReplyFactory.describing("", is_decorative="false").content,
+                "end_turn",
+            ),
             ("no_blocks", [], "refusal"),
             ("cut_off", [SimpleNamespace(type="text", text="A bar chart of")], "max_tokens"),
             ("refused_part_way", [SimpleNamespace(type="text", text="A photo of")], "refusal"),
@@ -1997,19 +2011,13 @@ class ClaudeVisionClientTests(SimpleTestCase):
         with self.assertRaisesMessage(NoDescriptionError, stop_reason):
             ClaudeVisionClient(api_key="test-key").describe(b"fake-bytes", media_type="image/png")
 
-    @parameterized.expand(
-        [
-            ("exact", "Decorative image"),
-            ("full_stop", "Decorative image."),
-            ("case", "decorative IMAGE"),
-        ]
-    )
+    @parameterized.expand([("no_description", ""), ("a_description_too", "A blue rule.")])
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_marks_a_decorative_image_as_decorative(
-        self, _name, reply, mock_anthropic_cls
+        self, _name, description, mock_anthropic_cls
     ) -> None:
-        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
-            content=[SimpleNamespace(type="text", text=reply)]
+        mock_anthropic_cls.return_value.messages.create.return_value = (
+            ClaudeReplyFactory.describing(description, is_decorative=True)
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
@@ -2017,6 +2025,33 @@ class ClaudeVisionClientTests(SimpleTestCase):
         )
 
         self.assertEqual(result, AltText(is_decorative=True))
+
+    @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
+    def test_describe_does_not_take_the_word_decorative_as_the_answer(
+        self, mock_anthropic_cls
+    ) -> None:
+        mock_anthropic_cls.return_value.messages.create.return_value = (
+            ClaudeReplyFactory.describing("Decorative image")
+        )
+
+        result = ClaudeVisionClient(api_key="test-key").describe(
+            b"fake-bytes", media_type="image/png"
+        )
+
+        self.assertEqual(result, AltText("Decorative image"))
+
+    def test_the_faked_reply_has_the_fields_that_are_asked_for(self) -> None:
+        reply = json.loads(ClaudeReplyFactory().content[0].text)
+
+        self.assertEqual(set(reply), set(REPLY_SCHEMA["required"]))
+
+    def test_version_changes_with_the_shape_of_the_reply(self) -> None:
+        before = ClaudeVisionClient(api_key="test-key").version
+
+        with patch("remediation.adapters.alt_text.claude_vision.REPLY_SCHEMA", {}):
+            after = ClaudeVisionClient(api_key="test-key").version
+
+        self.assertNotEqual(before, after)
 
     def test_version_changes_with_the_prompt_wording(self) -> None:
         before = ClaudeVisionClient(api_key="test-key").version
@@ -2040,6 +2075,10 @@ class ClaudeVisionClientTests(SimpleTestCase):
         content = kwargs["messages"][0]["content"]
         self.assertEqual(content[0]["source"]["media_type"], "image/png")
         self.assertEqual(content[1], {"type": "text", "text": PROMPT})
+        self.assertEqual(
+            kwargs["output_config"],
+            {"format": {"type": "json_schema", "schema": REPLY_SCHEMA}},
+        )
 
     def test_describe_raises_adapter_error_when_api_key_missing(self) -> None:
         with self.assertRaises(AdapterError):

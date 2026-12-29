@@ -180,7 +180,7 @@ class AltTextClient(Adapter):
     ) -> AltText:
         """Takes: the image and its media type.
         Returns: complete alt text. Raises `NoDescriptionError` if the
-        API answers with no text or an unfinished one, and `AdapterError` if the call fails.
+        reply is unfinished or states no usable alt text, and `AdapterError` if the call fails.
         """
 
 
