@@ -1,6 +1,7 @@
 import hashlib
-from unittest.mock import create_autospec
+from unittest.mock import create_autospec, patch
 
+from django.db import OperationalError
 from django.test import TestCase
 from parameterized import parameterized
 
@@ -100,3 +101,22 @@ class CachedAltTextServiceTests(TestCase):
         self.client.describe.side_effect = another_worker_saves_first
 
         self.assertEqual(self._describe(self.remediation), AltText("theirs"))
+
+    @parameterized.expand([("looking_up", "filter"), ("saving", "get_or_create")])
+    @patch("common.db.drop_connection_if_safe", autospec=True, spec_set=True, return_value=True)
+    def test_describe_survives_a_lost_connection_while(self, _name, method, _drop) -> None:
+        real = getattr(CachedAltText.objects, method)
+        failures = [OperationalError("connection is closed")]
+
+        def fail_once(*args, **kwargs):
+            if failures:
+                raise failures.pop()
+            return real(*args, **kwargs)
+
+        with patch.object(CachedAltText.objects, method, side_effect=fail_once):
+            answer = self._describe(self.remediation)
+
+        self.assertEqual(answer, FIRST)
+        # Only the database call is repeated: the image is not paid for twice.
+        self.assertEqual(self.client.describe.call_count, 1)
+        self.assertEqual(CachedAltText.objects.count(), 1)

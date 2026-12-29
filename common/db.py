@@ -25,7 +25,7 @@ def drop_connection_if_safe() -> bool:
 def retry_on_lost_connection[**P, R](func: Callable[P, R]) -> Callable[P, R]:
     """Retries `func` once on a fresh connection if it fails with `OperationalError`.
 
-    Only for writes that are safe to repeat (upserts, saves of the same values). This also
+    Only for calls that are safe to repeat (reads, upserts, saves of the same values). This also
     catches errors that aren't a lost connection, such as deadlocks; repeating is still fine
     for those. Inside a transaction there's no retry and the error surfaces.
     """
