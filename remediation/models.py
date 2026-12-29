@@ -39,6 +39,8 @@ UNFINISHED_STATUSES = (JobStatus.QUEUED, JobStatus.RUNNING)
 # one table can't be too long for another (other apps store these values too).
 URI_MAX_LENGTH = 500
 SHA256_HEX_LENGTH = 64
+# Room for a model name, a colon and a short hash (ClaudeVisionClient.version).
+ALT_TEXT_VERSION_MAX_LENGTH = 150
 # A SHA-256 in hex, either case (the stored hash is lowercase).
 SHA256_HEX = re.compile(rf"[0-9a-fA-F]{{{SHA256_HEX_LENGTH}}}")
 # Longest `original_filename`, and the longest file name a manifest or bundle may give.
@@ -264,3 +266,36 @@ class RemediationContentCheck(models.Model):
 
     def __str__(self) -> str:
         return f"{self.remediation_id}: {len(self.manual_review_items)} to review"
+
+
+class CachedAltText(models.Model):
+    """The alt text the client gave for one image, reused when the same account sends
+    that image again (ADR 0054). Each account's rows are its own.
+    """
+
+    service_account = models.ForeignKey(
+        "accounts.ServiceAccount", on_delete=models.CASCADE, related_name="cached_alt_texts"
+    )
+    image_hash = models.CharField(max_length=SHA256_HEX_LENGTH)
+    # Changes with the model or the prompt, so old text stops being used.
+    client_version = models.CharField(max_length=ALT_TEXT_VERSION_MAX_LENGTH)
+    # Empty only when `is_decorative`, which has no default: every row has to say.
+    alt_text = models.TextField(blank=True)
+    is_decorative = models.BooleanField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["service_account", "image_hash", "client_version"],
+                name="one_cached_alt_text_per_image",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_decorative=True, alt_text="")
+                | (models.Q(is_decorative=False) & ~models.Q(alt_text="")),
+                name="cached_alt_text_or_decorative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return "(decorative)" if self.is_decorative else self.alt_text

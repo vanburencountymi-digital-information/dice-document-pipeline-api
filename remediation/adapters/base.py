@@ -125,8 +125,19 @@ class FigureCandidate:
     is_page_render: bool = False
 
 
-# The alt text of an image that carries no information.
-DECORATIVE_ALT = ""
+@dataclass(frozen=True)
+class AltText:
+    """What to tell a screen reader about an image: a description, or that it is decorative
+    and should be skipped. Always one of the two, so that nothing missing or gone wrong can
+    pass for "decorative".
+    """
+
+    text: str = ""
+    is_decorative: bool = False
+
+    def __post_init__(self) -> None:
+        if bool(self.text.strip()) == self.is_decorative:
+            raise ValueError("alt text needs a description or to be marked decorative")
 
 
 class AltTextAdapter(Adapter):
@@ -142,16 +153,23 @@ class AltTextAdapter(Adapter):
 
     @abstractmethod
     def write_alt_text(
-        self, pdf_path: str, *, output_dir: str, alt_by_ref: dict[tuple[int, int], str]
+        self, pdf_path: str, *, output_dir: str, alt_by_ref: dict[tuple[int, int], AltText]
     ) -> str:
-        """Takes: a PDF, a folder and each figure's answer. Text describes the figure,
-        `DECORATIVE_ALT` hides it from screen readers where that is safe (ADR 0053), and a
-        figure with no entry is left as it was. Returns: the path of the new PDF.
+        """Takes: a PDF, a folder and each figure's alt text. A description is written to the
+        figure, a decorative one is hidden from screen readers where that is safe (ADR 0053),
+        and a figure with no entry is left as it was. Returns: the path of the new PDF.
         """
 
 
 class AltTextClient(Adapter):
     """Base class that wraps clients for the alt_text stage's vision-API call."""
+
+    @property
+    @abstractmethod
+    def version(self) -> str:
+        """Returns: a short string naming what produces the alt text. It changes whenever the
+        same image could get a different kind of answer.
+        """
 
     @abstractmethod
     def describe(
@@ -159,11 +177,9 @@ class AltTextClient(Adapter):
         image_bytes: bytes,
         *,
         media_type: ImageMediaType,
-        document_title: str,
-        page_number: int,
-    ) -> str:
-        """Takes: the image, its media type, the document title and the page number.
-        Returns: complete alt text, or `DECORATIVE_ALT`. Raises `NoDescriptionError` if the
+    ) -> AltText:
+        """Takes: the image and its media type.
+        Returns: complete alt text. Raises `NoDescriptionError` if the
         API answers with no text or an unfinished one, and `AdapterError` if the call fails.
         """
 

@@ -1,10 +1,11 @@
 import base64
+import hashlib
 
 import anthropic
 from anthropic.types import ImageBlockParam, MessageParam, TextBlockParam
 
 from remediation.adapters.base import (
-    DECORATIVE_ALT,
+    AltText,
     AltTextClient,
     ImageMediaType,
     NoDescriptionError,
@@ -16,6 +17,13 @@ DEFAULT_MODEL = "claude-sonnet-5"
 MAX_ALT_TEXT_TOKENS = 1024
 # What the prompt asks Claude to answer for an image that carries no information.
 DECORATIVE_REPLY = "Decorative image"
+# Nothing about the document goes with the image, so a saved answer fits any document that
+# has it (ADR 0054).
+PROMPT = (
+    "Write a concise alt text description for this image suitable for a screen "
+    "reader. Keep it under 125 characters. If the image is purely decorative (a "
+    f"rule, border, or background), respond with exactly: {DECORATIVE_REPLY}"
+)
 
 
 class ClaudeVisionClient(AltTextClient):
@@ -39,28 +47,20 @@ class ClaudeVisionClient(AltTextClient):
     def name(self) -> str:
         return "Claude Vision Client"
 
+    @property
+    def version(self) -> str:
+        """Returns: the model name and a hash of the prompt wording."""
+        return f"{self.model}:{hashlib.sha256(PROMPT.encode()).hexdigest()[:16]}"
+
     def describe(
         self,
         image_bytes: bytes,
         *,
         media_type: ImageMediaType,
-        document_title: str,
-        page_number: int,
-    ) -> str:
+    ) -> AltText:
         if not self.api_key:
             self.raise_adapter_error("ANTHROPIC_API_KEY is not set")
 
-        context = (
-            f'This is page {page_number} of a document titled "{document_title}".'
-            if document_title
-            else f"This is page {page_number} of a document."
-        )
-        prompt_text = (
-            f"{context}\n\n"
-            "Write a concise alt text description for this image suitable for a screen "
-            "reader. Keep it under 125 characters. If the image is purely decorative (a "
-            f"rule, border, or background), respond with exactly: {DECORATIVE_REPLY}"
-        )
         content: list[ImageBlockParam | TextBlockParam] = [
             ImageBlockParam(
                 type="image",
@@ -70,7 +70,7 @@ class ClaudeVisionClient(AltTextClient):
                     "data": base64.standard_b64encode(image_bytes).decode(),
                 },
             ),
-            TextBlockParam(type="text", text=prompt_text),
+            TextBlockParam(type="text", text=PROMPT),
         ]
 
         try:
@@ -92,8 +92,8 @@ class ClaudeVisionClient(AltTextClient):
                 f"(stop_reason: {response.stop_reason})"
             )
         if text.rstrip(".").casefold() == DECORATIVE_REPLY.casefold():
-            return DECORATIVE_ALT
-        return text
+            return AltText(is_decorative=True)
+        return AltText(text)
 
     def _get_client(self) -> anthropic.Anthropic:
         if self._client is None:

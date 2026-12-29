@@ -10,7 +10,7 @@ import pymupdf as fitz
 from PIL import Image
 
 from remediation.adapters.base import (
-    DECORATIVE_ALT,
+    AltText,
     AltTextAdapter,
     FigureCandidate,
     ImageMediaType,
@@ -143,15 +143,15 @@ class PikePdfAdapter(AltTextAdapter):
         return candidates
 
     def write_alt_text(
-        self, pdf_path: str, *, output_dir: str, alt_by_ref: dict[tuple[int, int], str]
+        self, pdf_path: str, *, output_dir: str, alt_by_ref: dict[tuple[int, int], AltText]
     ) -> str:
-        """Writes `alt_by_ref`'s strings back to their matching `<Figure>` elements (re-
+        """Writes `alt_by_ref`'s descriptions to their matching `<Figure>` elements (re-
         walked fresh, same as `collect_figures`) and saves into `output_dir` under the same
-        filename. `DECORATIVE_ALT` turns the figure into an artifact, which screen readers
+        filename. A decorative entry turns the figure into an artifact, which screen readers
         skip, when that is safe to do; otherwise it stays tagged (ADR 0053). A figure with no
         entry is left as it was.
 
-        Takes: the PDF, a folder and each figure's answer. Returns: the path of the new PDF.
+        Takes: the PDF, a folder and each figure's alt text. Returns: the path of the new PDF.
         """
         os.makedirs(output_dir, exist_ok=True)
         output_path = os.path.join(output_dir, os.path.basename(pdf_path))
@@ -164,10 +164,12 @@ class PikePdfAdapter(AltTextAdapter):
                     decorative = []
                     for fig_n, elem in enumerate(page_figs):
                         alt = alt_by_ref.get((page_idx, fig_n))
-                        if alt:
-                            elem["/Alt"] = pikepdf.String(alt)
-                        elif alt == DECORATIVE_ALT:
+                        if alt is None:
+                            continue
+                        if alt.is_decorative:
                             decorative.append(elem)
+                        else:
+                            elem["/Alt"] = pikepdf.String(alt.text)
                     if decorative:
                         if references is None:
                             references = self._mcid_references(pdf.Root.StructTreeRoot)
@@ -287,7 +289,7 @@ class PikePdfAdapter(AltTextAdapter):
         seen: Counter[int] = Counter()
         depth = 0
         opened: tuple[int, int] | None = None  # MCID and position of an outermost sequence
-        images, only_an_image = 0, True
+        image_count, only_an_image = 0, True
         for position, instruction in enumerate(instructions):
             operator = str(instruction.operator)
             if operator in ("BDC", "BMC"):
@@ -295,7 +297,7 @@ class PikePdfAdapter(AltTextAdapter):
                 if mcid is not None:
                     seen[mcid] += 1
                 if depth == 0 and mcid is not None:
-                    opened, images, only_an_image = (mcid, position), 0, True
+                    opened, image_count, only_an_image = (mcid, position), 0, True
                 elif depth > 0:
                     only_an_image = False
                 depth += 1
@@ -304,13 +306,13 @@ class PikePdfAdapter(AltTextAdapter):
                     return {}  # unbalanced, so what encloses what can't be trusted
                 depth -= 1
                 if depth == 0 and opened is not None:
-                    if only_an_image and images == 1:
+                    if only_an_image and image_count == 1:
                         found[opened[0]] = opened[1]
                     opened = None
             elif operator == "Do":
                 xobject = xobjects.get(str(instruction.operands[0]))
                 if xobject is not None and xobject.get("/Subtype") == pikepdf.Name.Image:
-                    images += 1
+                    image_count += 1
                 else:
                     only_an_image = False
             elif operator not in _NON_PAINTING_OPERATORS:
@@ -363,6 +365,7 @@ class PikePdfAdapter(AltTextAdapter):
         if len(xobjects) != 1 or xobjects[0].get("/Subtype") != pikepdf.Name.Image:
             return None
         xobject = xobjects[0]
+        # pikepdf's object number is PyMuPDF's xref: both read the same unchanged file.
         return _EmbeddedImage(xobject.objgen[0], int(xobject.Width), int(xobject.Height))
 
     def _xobjects_by_mcid(self, page: pikepdf.Page) -> dict[int, list[pikepdf.Object]]:
@@ -429,13 +432,23 @@ class PikePdfAdapter(AltTextAdapter):
             resolved_media_type = _SUPPORTED_MEDIA_TYPES.get(img_info["ext"])
             # A soft mask holds the transparency, which the extracted image lacks.
             if resolved_media_type is None or img_info["smask"]:
-                if image.width * image.height > self.MAX_CONVERTED_SOURCE_AREA_PX:
+                area = max(image.width * image.height, self._declared_area(doc, img_info["smask"]))
+                if area > self.MAX_CONVERTED_SOURCE_AREA_PX:
                     raise ValueError("image too large to convert")
                 jpeg = self._convert_to_jpeg(doc, image.xref, mask_xref=img_info["smask"])
                 return jpeg, "image/jpeg", False
             return img_info["image"], resolved_media_type, False
         except Exception:
             return *self._render_page(page), True
+
+    def _declared_area(self, doc: fitz.Document, xref: int) -> int:
+        """Takes: the document and an image's xref (0 for none). Returns: the pixel area the
+        image says it has.
+        """
+        if not xref:
+            return 0
+        width, height = (int(doc.xref_get_key(xref, key)[1]) for key in ("Width", "Height"))
+        return width * height
 
     def _convert_to_jpeg(self, doc: fitz.Document, xref: int, *, mask_xref: int = 0) -> bytes:
         """Takes: the document, an image's xref and its soft mask's (0 for none).

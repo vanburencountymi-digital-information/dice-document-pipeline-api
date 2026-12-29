@@ -5,7 +5,7 @@ from django.contrib import admin
 from django.http import HttpRequest
 from packaging.version import InvalidVersion, Version
 
-from remediation.models import PipelineConfig, Remediation
+from remediation.models import CachedAltText, PipelineConfig, Remediation
 
 
 def _version_sort_key(value: str) -> Version:
@@ -38,6 +38,24 @@ class PipelineConfigAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return not PipelineConfig.objects.exists()
+
+
+@admin.register(CachedAltText)
+class CachedAltTextAdmin(admin.ModelAdmin):
+    """So wrong alt text can be found and deleted; the image is then asked about again."""
+
+    list_display = ["__str__", "is_decorative", "service_account", "client_version", "created_at"]
+    search_fields = ["alt_text", "image_hash"]
+    readonly_fields = [
+        "service_account",
+        "image_hash",
+        "client_version",
+        "alt_text",
+        "is_decorative",
+    ]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
 
 
 @admin.register(Remediation)

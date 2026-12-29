@@ -19,6 +19,7 @@ from remediation.adapters.alt_text.pike_pdf import (
 )
 from remediation.adapters.base import (
     AdapterError,
+    AltText,
     FigureCandidate,
     NoDescriptionError,
     TurnResult,
@@ -52,6 +53,7 @@ from remediation.services.artifact_service import (
     PageOrientationService,
     TransformService,
 )
+from remediation.services.cached_alt_text_service import CachedAltTextService
 from remediation.services.remediation_service import RemediationService
 from remediation.services.verification_service import PrecheckService
 from remediation.tests.factories import (
@@ -429,15 +431,16 @@ class AltTextServiceTests(TestCase):
 
     def setUp(self) -> None:
         self.adapter = create_autospec(AltTextPikePdfAdapter, spec_set=True)
-        self.client = create_autospec(ClaudeVisionClient, spec_set=True)
+        self.client = create_autospec(ClaudeVisionClient, instance=True, spec_set=True)
+        self.client.version = "test"
 
     def test_run_returns_output_uri_and_records_completed_artifact(self) -> None:
         self.adapter.collect_figures.return_value = []
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
 
-        result = AltTextService(adapter=self.adapter, client=self.client).run(
-            self.remediation, pdf_uri=self.remediation.source_pdf_uri
-        )
+        result = AltTextService(
+            adapter=self.adapter, cache_service=CachedAltTextService(self.client)
+        ).run(self.remediation, pdf_uri=self.remediation.source_pdf_uri)
 
         expected_uri = (
             f"remediations/{self.service_account.id}/abc123/{self.remediation.id}/alt_text/test.pdf"
@@ -460,39 +463,41 @@ class AltTextServiceTests(TestCase):
     def test_run_asks_once_for_each_different_image(self) -> None:
         self.adapter.collect_figures.return_value = self._figures(b"a", b"bullet", b"bullet")
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
-        self.client.describe.side_effect = ["a red square", ""]
+        self.client.describe.side_effect = [AltText("a red square"), AltText(is_decorative=True)]
 
-        AltTextService(adapter=self.adapter, client=self.client).run(
+        AltTextService(adapter=self.adapter, cache_service=CachedAltTextService(self.client)).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 
         self.assertEqual(
             self.client.describe.call_args_list,
-            [
-                call(image, media_type="image/png", document_title="test", page_number=1)
-                for image in (b"a", b"bullet")
-            ],
+            [call(image, media_type="image/png") for image in (b"a", b"bullet")],
         )
         write = self.adapter.write_alt_text.call_args
         self.assertEqual(os.path.basename(write.args[0]), "test.pdf")
         self.assertEqual(
-            write.kwargs["alt_by_ref"], {(0, 0): "a red square", (0, 1): "", (0, 2): ""}
+            write.kwargs["alt_by_ref"],
+            {
+                (0, 0): AltText("a red square"),
+                (0, 1): AltText(is_decorative=True),
+                (0, 2): AltText(is_decorative=True),
+            },
         )
 
     @patch.object(AltTextService, "MAX_DISTINCT_IMAGES", 2)
     def test_run_stops_asking_at_the_limit_of_distinct_images(self) -> None:
         self.adapter.collect_figures.return_value = self._figures(b"a", b"b", b"c", b"a")
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
-        self.client.describe.side_effect = ["one", "two"]
+        self.client.describe.side_effect = [AltText("one"), AltText("two")]
 
-        AltTextService(adapter=self.adapter, client=self.client).run(
+        AltTextService(adapter=self.adapter, cache_service=CachedAltTextService(self.client)).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 
         # The third image is left as it was; a repeat of an earlier one still gets its answer.
         self.assertEqual(
             self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"],
-            {(0, 0): "one", (0, 1): "two", (0, 3): "one"},
+            {(0, 0): AltText("one"), (0, 1): AltText("two"), (0, 3): AltText("one")},
         )
         self.assertEqual(self.client.describe.call_count, 2)
 
@@ -507,9 +512,9 @@ class AltTextServiceTests(TestCase):
             )
         ]
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
-        self.client.describe.return_value = ""
+        self.client.describe.return_value = AltText(is_decorative=True)
 
-        AltTextService(adapter=self.adapter, client=self.client).run(
+        AltTextService(adapter=self.adapter, cache_service=CachedAltTextService(self.client)).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 
@@ -518,9 +523,9 @@ class AltTextServiceTests(TestCase):
     def test_run_records_failed_artifact_and_continues_on_collect_figures_error(self) -> None:
         self.adapter.collect_figures.side_effect = AdapterError("boom")
 
-        result = AltTextService(adapter=self.adapter, client=self.client).run(
-            self.remediation, pdf_uri=self.remediation.source_pdf_uri
-        )
+        result = AltTextService(
+            adapter=self.adapter, cache_service=CachedAltTextService(self.client)
+        ).run(self.remediation, pdf_uri=self.remediation.source_pdf_uri)
 
         self.assertEqual(result, self.remediation.source_pdf_uri)
         artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
@@ -531,16 +536,18 @@ class AltTextServiceTests(TestCase):
         self.adapter.collect_figures.return_value = self._figures(b"a", b"b", b"a")
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
         no_description = NoDescriptionError("no text")
-        self.client.describe.side_effect = [no_description, "a red square"]
+        self.client.describe.side_effect = [no_description, AltText("a red square")]
         error_logging = create_autospec(ErrorLoggingClient, instance=True, spec_set=True)
 
-        AltTextService(adapter=self.adapter, client=self.client, error_logging=error_logging).run(
-            self.remediation, pdf_uri=self.remediation.source_pdf_uri
-        )
+        AltTextService(
+            adapter=self.adapter,
+            cache_service=CachedAltTextService(self.client),
+            error_logging=error_logging,
+        ).run(self.remediation, pdf_uri=self.remediation.source_pdf_uri)
 
         alt_by_ref = self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"]
         # The image with no answer isn't asked about, or reported, a second time.
-        self.assertEqual(alt_by_ref, {(0, 1): "a red square"})
+        self.assertEqual(alt_by_ref, {(0, 1): AltText("a red square")})
         self.assertEqual(self.client.describe.call_count, 2)
         artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
@@ -551,9 +558,9 @@ class AltTextServiceTests(TestCase):
         self.adapter.collect_figures.return_value = self._figures(b"a")
         self.client.describe.side_effect = AdapterError("rate limited")
 
-        result = AltTextService(adapter=self.adapter, client=self.client).run(
-            self.remediation, pdf_uri=self.remediation.source_pdf_uri
-        )
+        result = AltTextService(
+            adapter=self.adapter, cache_service=CachedAltTextService(self.client)
+        ).run(self.remediation, pdf_uri=self.remediation.source_pdf_uri)
 
         self.assertEqual(result, self.remediation.source_pdf_uri)
         artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
@@ -719,7 +726,9 @@ class StepSkipsWhenAlreadyCompletedTests(TestCase):
         adapter = create_autospec(adapter_cls, spec_set=True)
         collaborators = {"adapter": adapter}
         if service_cls is AltTextService:
-            collaborators["client"] = create_autospec(ClaudeVisionClient, spec_set=True)
+            client = create_autospec(ClaudeVisionClient, instance=True, spec_set=True)
+            client.version = "test"
+            collaborators["cache_service"] = CachedAltTextService(client)
 
         result = service_cls(**collaborators).run(remediation, pdf_uri="remediations/test.pdf")
 
@@ -793,11 +802,12 @@ class S3StorageIntegrationTests(TestCase):
 
     def test_two_collaborator_step_round_trips_through_real_s3storage(self) -> None:
         adapter = create_autospec(AltTextPikePdfAdapter, spec_set=True)
-        client = create_autospec(ClaudeVisionClient, spec_set=True)
+        client = create_autospec(ClaudeVisionClient, instance=True, spec_set=True)
+        client.version = "test"
         adapter.collect_figures.return_value = []
         adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
 
-        result = AltTextService(adapter=adapter, client=client).run(
+        result = AltTextService(adapter=adapter, cache_service=CachedAltTextService(client)).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 

@@ -16,13 +16,14 @@ from django.test import SimpleTestCase, override_settings
 from parameterized import parameterized
 from PIL import Image
 
-from remediation.adapters.alt_text.claude_vision import ClaudeVisionClient
+from remediation.adapters.alt_text.claude_vision import PROMPT, ClaudeVisionClient
 from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
 from remediation.adapters.base import (
     Adapter,
     AdapterError,
+    AltText,
     FigureCandidate,
     NoDescriptionError,
     TurnResult,
@@ -1440,6 +1441,19 @@ class FontRepairOutlineFallbackTests(SimpleTestCase):
         self.assertNotIn("/ToUnicode", font)
 
 
+class AltTextTests(SimpleTestCase):
+    @parameterized.expand(
+        [
+            ("nothing_at_all", {}),
+            ("blank_description", {"text": "  "}),
+            ("both", {"text": "a seal", "is_decorative": True}),
+        ]
+    )
+    def test_refuses_anything_but_one_of_a_description_or_decorative(self, _name, fields) -> None:
+        with self.assertRaises(ValueError):
+            AltText(**fields)
+
+
 class AltTextAdapterTests(SimpleTestCase):
     def setUp(self) -> None:
         self.input_dir = tempfile.mkdtemp()
@@ -1726,6 +1740,25 @@ class AltTextAdapterTests(SimpleTestCase):
         self.assertLess(bottom, 15)
         self.assertFalse(candidate.is_page_render)
 
+    @patch.object(AltTextPikePdfAdapter, "MAX_CONVERTED_SOURCE_AREA_PX", 200)
+    def test_collect_figures_applies_the_size_limit_to_a_soft_mask_too(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            pdf.pages[0].resources.XObject.Im0.SMask = pdf.make_stream(
+                bytes(100 * 100),
+                Type=pikepdf.Name.XObject,
+                Subtype=pikepdf.Name.Image,
+                Width=100,
+                Height=100,
+                ColorSpace=pikepdf.Name.DeviceGray,
+                BitsPerComponent=8,
+            )
+            pdf.save(path)
+
+        candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
+
+        self.assertTrue(candidate.is_page_render)
+
     def test_collect_figures_skips_figures_that_already_have_alt(self) -> None:
         path = self._write_tagged_pdf(
             image_sizes=[(200, 200), (200, 200)], alt_indices={0: "already described"}
@@ -1781,7 +1814,7 @@ class AltTextAdapterTests(SimpleTestCase):
         path = self._write_tagged_pdf(image_sizes=[(200, 200)])
 
         result = AltTextPikePdfAdapter().write_alt_text(
-            path, output_dir=self.output_dir, alt_by_ref={(0, 0): "a red square"}
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): AltText("a red square")}
         )
 
         self.assertEqual(result, os.path.join(self.output_dir, "document.pdf"))
@@ -1807,7 +1840,9 @@ class AltTextAdapterTests(SimpleTestCase):
         path = self._write_tagged_pdf(image_sizes=((200, 200), (10, 10)), wrap_kid=wrap_kid)
 
         result = AltTextPikePdfAdapter().write_alt_text(
-            path, output_dir=self.output_dir, alt_by_ref={(0, 0): "a red square", (0, 1): ""}
+            path,
+            output_dir=self.output_dir,
+            alt_by_ref={(0, 0): AltText("a red square"), (0, 1): AltText(is_decorative=True)},
         )
 
         self.assertEqual(
@@ -1848,7 +1883,9 @@ class AltTextAdapterTests(SimpleTestCase):
             pdf.save(path)
 
         result = AltTextPikePdfAdapter().write_alt_text(
-            path, output_dir=self.output_dir, alt_by_ref={(0, 0): "a red square", (0, 1): ""}
+            path,
+            output_dir=self.output_dir,
+            alt_by_ref={(0, 0): AltText("a red square"), (0, 1): AltText(is_decorative=True)},
         )
 
         with pikepdf.open(result) as pdf:
@@ -1883,7 +1920,7 @@ class AltTextAdapterTests(SimpleTestCase):
         path = self._write_tagged_pdf(image_sizes=((10, 10), (10, 10)), **options)
 
         result = AltTextPikePdfAdapter().write_alt_text(
-            path, output_dir=self.output_dir, alt_by_ref={(0, 0): ""}
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): AltText(is_decorative=True)}
         )
 
         figures, marks, _ = self._tagging(result)
@@ -1920,10 +1957,10 @@ class ClaudeVisionClientTests(SimpleTestCase):
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
-            b"fake-bytes", media_type="image/png", document_title="Test Doc", page_number=3
+            b"fake-bytes", media_type="image/png"
         )
 
-        self.assertEqual(result, "A red square.")
+        self.assertEqual(result, AltText("A red square."))
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_reads_the_text_block_after_a_thinking_block(self, mock_anthropic_cls) -> None:
@@ -1935,10 +1972,10 @@ class ClaudeVisionClientTests(SimpleTestCase):
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
-            b"fake-bytes", media_type="image/png", document_title="", page_number=1
+            b"fake-bytes", media_type="image/png"
         )
 
-        self.assertEqual(result, "A red square.")
+        self.assertEqual(result, AltText("A red square."))
 
     @parameterized.expand(
         [
@@ -1958,9 +1995,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
         )
 
         with self.assertRaisesMessage(NoDescriptionError, stop_reason):
-            ClaudeVisionClient(api_key="test-key").describe(
-                b"fake-bytes", media_type="image/png", document_title="", page_number=1
-            )
+            ClaudeVisionClient(api_key="test-key").describe(b"fake-bytes", media_type="image/png")
 
     @parameterized.expand(
         [
@@ -1970,7 +2005,7 @@ class ClaudeVisionClientTests(SimpleTestCase):
         ]
     )
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
-    def test_describe_returns_nothing_for_a_decorative_image(
+    def test_describe_marks_a_decorative_image_as_decorative(
         self, _name, reply, mock_anthropic_cls
     ) -> None:
         mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
@@ -1978,41 +2013,44 @@ class ClaudeVisionClientTests(SimpleTestCase):
         )
 
         result = ClaudeVisionClient(api_key="test-key").describe(
-            b"fake-bytes", media_type="image/png", document_title="", page_number=1
+            b"fake-bytes", media_type="image/png"
         )
 
-        self.assertEqual(result, "")
+        self.assertEqual(result, AltText(is_decorative=True))
+
+    def test_version_changes_with_the_prompt_wording(self) -> None:
+        before = ClaudeVisionClient(api_key="test-key").version
+
+        with patch("remediation.adapters.alt_text.claude_vision.PROMPT", "new wording"):
+            after = ClaudeVisionClient(api_key="test-key").version
+
+        self.assertNotEqual(before, after)
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
-    def test_describe_sends_image_and_context_in_prompt(self, mock_anthropic_cls) -> None:
+    def test_describe_sends_only_the_image_and_the_instructions(self, mock_anthropic_cls) -> None:
         mock_client = mock_anthropic_cls.return_value
         mock_client.messages.create.return_value = ClaudeReplyFactory()
 
         ClaudeVisionClient(api_key="test-key", model="claude-sonnet-5").describe(
-            b"fake-bytes", media_type="image/png", document_title="Test Doc", page_number=3
+            b"fake-bytes", media_type="image/png"
         )
 
         _, kwargs = mock_client.messages.create.call_args
         self.assertEqual(kwargs["model"], "claude-sonnet-5")
         content = kwargs["messages"][0]["content"]
         self.assertEqual(content[0]["source"]["media_type"], "image/png")
-        self.assertIn("Test Doc", content[1]["text"])
-        self.assertIn("page 3", content[1]["text"])
+        self.assertEqual(content[1], {"type": "text", "text": PROMPT})
 
     def test_describe_raises_adapter_error_when_api_key_missing(self) -> None:
         with self.assertRaises(AdapterError):
-            ClaudeVisionClient(api_key="").describe(
-                b"fake-bytes", media_type="image/png", document_title="", page_number=1
-            )
+            ClaudeVisionClient(api_key="").describe(b"fake-bytes", media_type="image/png")
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_raises_adapter_error_on_api_failure(self, mock_anthropic_cls) -> None:
         mock_anthropic_cls.return_value.messages.create.side_effect = Exception("rate limited")
 
         with self.assertRaises(AdapterError):
-            ClaudeVisionClient(api_key="test-key").describe(
-                b"fake-bytes", media_type="image/png", document_title="", page_number=1
-            )
+            ClaudeVisionClient(api_key="test-key").describe(b"fake-bytes", media_type="image/png")
 
     def test_uses_default_model_when_not_specified(self) -> None:
         client = ClaudeVisionClient(api_key="test-key")
