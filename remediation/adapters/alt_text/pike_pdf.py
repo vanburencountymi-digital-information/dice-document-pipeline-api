@@ -1,16 +1,16 @@
+import logging
 import os
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 
 import pikepdf
 import pymupdf as fitz
 
 from remediation.adapters.base import AltTextAdapter, FigureCandidate, ImageMediaType
+from remediation.marked_content import marked_content_properties, struct_kids
 
-MAX_STRUCT_TREE_DEPTH = 30
-
-# Images smaller than this (in px^2) are treated as decorative — no Claude call.
-MIN_DECORATIVE_PX = 60 * 60
+LOGGER = logging.getLogger(__name__)
 
 # OpenDataLoader stamps `/Alt = "image " + counter` on every untagged `<Figure>` it
 # produces (AutoTaggingProcessor.java's `setStringEntry`/`IMAGE_REPLACEMENT_TEXT`) — a
@@ -20,8 +20,8 @@ MIN_DECORATIVE_PX = 60 * 60
 _PLACEHOLDER_ALT_PATTERN = re.compile(r"^image \d+$")
 
 # PyMuPDF's `extract_image()` "ext" -> the media type Claude Vision actually accepts.
-# An embedded format outside this set (e.g. bmp, tiff) falls back to a full-page render
-# rather than mislabeling it.
+# An embedded format outside this set (e.g. jpx, tiff) is converted to JPEG, or the page is
+# rendered if the image is too large to convert.
 _SUPPORTED_MEDIA_TYPES: dict[str, ImageMediaType] = {
     "jpg": "image/jpeg",
     "jpeg": "image/jpeg",
@@ -31,15 +31,30 @@ _SUPPORTED_MEDIA_TYPES: dict[str, ImageMediaType] = {
 }
 
 
+@dataclass(frozen=True)
+class _EmbeddedImage:
+    xref: int
+    width: int
+    height: int
+
+
 class PikePdfAdapter(AltTextAdapter):
     """Wraps pikepdf + PyMuPDF to collect and write back alt text for `<Figure>` struct
     elements (ADR 0003 stage 6, "Enrich figures"). Deliberately never uses a figure's
     derived bounding box to crop anything — see the docling bug-list memory for why that's
-    unreliable. Instead: the *n*-th untagged `<Figure>` on a page is ordinally paired with
-    the *n*-th image XObject PyMuPDF reports for that page, and the raw embedded image is
-    extracted directly; if no XObject lines up, the whole page is rendered instead. Ported
-    from v1's `alt_text.py`, not redesigned — see ADR 0005.
+    unreliable. Instead: the figure's marked content (`/MCID`) says which image XObject it
+    draws, and that embedded image is extracted directly; if it doesn't draw exactly one
+    image, the whole page is rendered instead. See ADR 0005.
     """
+
+    MAX_STRUCT_TREE_DEPTH = 30
+    # Images with a smaller area are treated as decorative: no Claude call.
+    MIN_DECORATIVE_AREA_PX = 60 * 60
+    # Claude scales larger images down anyway, so converting them any bigger only adds bytes.
+    MAX_CONVERTED_SIDE_PX = 1568
+    # Images declaring a larger area than this aren't converted (a 600 dpi letter page is
+    # about 34M px). Not a memory guarantee: the page render still decodes them.
+    MAX_CONVERTED_SOURCE_AREA_PX = 40_000_000
 
     @property
     def name(self) -> str:
@@ -53,23 +68,25 @@ class PikePdfAdapter(AltTextAdapter):
         try:
             with pikepdf.open(pdf_path) as pdf:
                 figures_by_page = self._walk_figures(pdf)
+                images_by_page = {
+                    page_idx: self._image_for_each_figure(pdf.pages[page_idx], page_figs)
+                    for page_idx, page_figs in figures_by_page.items()
+                }
         except Exception as exc:
             self.raise_adapter_error(f"pikepdf failed to collect figures: {exc}")
 
-        if not figures_by_page:
+        if not images_by_page:
             return []
 
         candidates: list[FigureCandidate] = []
         try:
             with fitz.open(pdf_path) as doc:
-                for page_idx in sorted(figures_by_page):
-                    page_figs = figures_by_page[page_idx]
+                for page_idx in sorted(images_by_page):
                     page = doc[page_idx]
-                    images = page.get_images(full=True)
 
-                    for fig_n in range(len(page_figs)):
+                    for fig_n, image in enumerate(images_by_page[page_idx]):
                         image_bytes, media_type, decorative = self._extract_candidate_image(
-                            doc, page, images, fig_n
+                            doc, page, image
                         )
                         candidates.append(
                             FigureCandidate(
@@ -110,26 +127,120 @@ class PikePdfAdapter(AltTextAdapter):
 
         return output_path
 
+    def _image_for_each_figure(
+        self, page: pikepdf.Page, figures: list[pikepdf.Object]
+    ) -> list[_EmbeddedImage | None]:
+        """Finds the one image each figure's marked content draws.
+
+        Takes: a page and the figures on it. Returns: one entry per figure, `None` if it
+        draws no image or several, or the page's content can't be read.
+        """
+        try:
+            drawn = self._xobjects_by_mcid(page)
+            return [self._only_image(figure, page, drawn) for figure in figures]
+        except Exception:
+            # Only this page falls back to a render; the rest of the document carries on.
+            LOGGER.warning("could not read a page's content to match figures", exc_info=True)
+            return [None] * len(figures)
+
+    def _only_image(
+        self,
+        figure: pikepdf.Object,
+        page: pikepdf.Page,
+        drawn: dict[int, list[pikepdf.Object]],
+    ) -> _EmbeddedImage | None:
+        """Takes: a figure, its page and what each MCID on it draws. Returns: the figure's
+        image, or `None` if it draws no image or several.
+        """
+        xobjects = [x for mcid in self._mcids(figure, page) for x in drawn.get(mcid, [])]
+        if len(xobjects) != 1 or xobjects[0].get("/Subtype") != pikepdf.Name.Image:
+            return None
+        xobject = xobjects[0]
+        return _EmbeddedImage(xobject.objgen[0], int(xobject.Width), int(xobject.Height))
+
+    def _xobjects_by_mcid(self, page: pikepdf.Page) -> dict[int, list[pikepdf.Object]]:
+        """Lists what each piece of the page's marked content draws.
+
+        Takes: a page. Returns: MCID to the images and forms drawn in it, at most two of
+        them, since a figure is only matched when there is exactly one.
+        """
+        resources = page.resources
+        xobjects: pikepdf.Object | dict = resources.get("/XObject", {})
+        drawn: dict[int, list[pikepdf.Object]] = defaultdict(list)
+        # One entry per open marked-content sequence: the MCID its content belongs to,
+        # which is its own or else the enclosing one.
+        open_sequences: list[int | None] = []
+        for instruction in pikepdf.parse_content_stream(page):
+            operator = str(instruction.operator)
+            current = open_sequences[-1] if open_sequences else None
+            if operator in ("BDC", "BMC"):
+                properties = marked_content_properties(instruction.operands, resources)
+                if properties is not None and "/MCID" in properties:
+                    current = int(properties["/MCID"])
+                open_sequences.append(current)
+            elif operator == "EMC" and open_sequences:
+                open_sequences.pop()
+            elif operator == "Do" and current is not None and len(drawn[current]) < 2:
+                name = str(instruction.operands[0])
+                if name in xobjects:
+                    drawn[current].append(xobjects[name])
+        return drawn
+
+    def _mcids(self, element: pikepdf.Object, page: pikepdf.Page, *, depth: int = 0) -> list[int]:
+        """Finds the marked content that belongs to a struct element or its children.
+
+        Takes: a struct element and its page. Returns: the MCIDs on that page.
+        """
+        if depth > self.MAX_STRUCT_TREE_DEPTH:
+            return []
+        mcids: list[int] = []
+        for kid in struct_kids(element):
+            if isinstance(kid, int):
+                mcids.append(kid)
+            elif isinstance(kid, pikepdf.Dictionary):
+                kid_page = kid.get("/Pg")
+                # `/Stm` means the MCID counts within a form's content, not the page's.
+                if "/Stm" in kid or (kid_page is not None and kid_page.objgen != page.obj.objgen):
+                    continue
+                if "/MCID" in kid:
+                    mcids.append(int(kid.MCID))
+                else:
+                    mcids.extend(self._mcids(kid, page, depth=depth + 1))
+        return mcids
+
     def _extract_candidate_image(
-        self, doc: fitz.Document, page: fitz.Page, images: list, fig_n: int
+        self, doc: fitz.Document, page: fitz.Page, image: _EmbeddedImage | None
     ) -> tuple[bytes, ImageMediaType, bool]:
-        if fig_n >= len(images):
+        """Takes: the document, the page and the figure's image (None renders the page).
+        Returns: the image bytes, their media type, and whether the figure is decorative.
+        """
+        if image is None:
             image_bytes, media_type = self._render_page(page)
             return image_bytes, media_type, False
 
-        xref, _, w, h = images[fig_n][:4]
-        if w * h < MIN_DECORATIVE_PX:
+        if image.width * image.height < self.MIN_DECORATIVE_AREA_PX:
             return b"", "image/png", True
 
         try:
-            img_info = doc.extract_image(xref)
+            img_info = doc.extract_image(image.xref)
             resolved_media_type = _SUPPORTED_MEDIA_TYPES.get(img_info["ext"])
             if resolved_media_type is None:
-                raise ValueError(f"unsupported embedded image format: {img_info['ext']}")
+                if image.width * image.height > self.MAX_CONVERTED_SOURCE_AREA_PX:
+                    raise ValueError("image too large to convert")
+                return self._convert_to_jpeg(doc, image.xref), "image/jpeg", False
             return img_info["image"], resolved_media_type, False
         except Exception:
             image_bytes, media_type = self._render_page(page)
             return image_bytes, media_type, False
+
+    def _convert_to_jpeg(self, doc: fitz.Document, xref: int) -> bytes:
+        """Takes: the document and an image's xref. Returns: the image as JPEG bytes."""
+        # JPEG and Claude can't take every colour space (CMYK, say), so force RGB.
+        pix = fitz.Pixmap(fitz.csRGB, fitz.Pixmap(doc, xref))
+        scale = self.MAX_CONVERTED_SIDE_PX / max(pix.width, pix.height)
+        if scale < 1:
+            pix = fitz.Pixmap(pix, round(pix.width * scale), round(pix.height * scale))
+        return pix.tobytes("jpg")
 
     def _render_page(self, page: fitz.Page, dpi: int = 120) -> tuple[bytes, ImageMediaType]:
         mat = fitz.Matrix(dpi / 72, dpi / 72)
@@ -158,7 +269,7 @@ class PikePdfAdapter(AltTextAdapter):
         depth: int = 0,
         inherited_page: pikepdf.Object | None = None,
     ) -> None:
-        if depth > MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
+        if depth > self.MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
             return
 
         pg_ref = node.get("/Pg", inherited_page)

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import patch
 
 import pikepdf
@@ -22,6 +23,7 @@ from remediation.adapters.alt_text.pike_pdf import (
 from remediation.adapters.base import (
     Adapter,
     AdapterError,
+    FigureCandidate,
     NoDescriptionError,
     TurnResult,
 )
@@ -1459,44 +1461,201 @@ class AltTextAdapterTests(SimpleTestCase):
         extra_figures_without_image: int = 0,
         alt_indices: dict[int, str] | None = None,
         tagged: bool = True,
+        figure_images: list[list[int]] | None = None,
+        wrap_kid: Literal["mcid", "mcr", "child", "mcr_other_page", "mcr_form_stream"] = "mcid",
+        content_style: Literal["inline", "named", "nested"] = "inline",
+        extra_content: str = "",
     ) -> str:
-        """Builds a one-page PDF with real embedded images (distinct colors, so PyMuPDF
-        doesn't dedup identical XObjects), then — unless `tagged=False` — a struct tree
-        with one `<Figure>` element per image plus `extra_figures_without_image` more
-        (which won't ordinally pair to any image, exercising the full-page-render
-        fallback). `alt_indices` pre-populates `/Alt` on specific figures by index.
+        """Builds a one-page PDF with one embedded image per `image_sizes`, each drawn in
+        its own marked content (`/MCID` = its index), then, unless `tagged=False`, a struct
+        tree of `<Figure>` elements pointing at that content.
+
+        `figure_images` lists, for each figure in struct-tree order, which images it draws
+        (default: one figure per image, in order). `extra_figures_without_image` adds figures
+        that point at nothing. `alt_indices` pre-populates `/Alt` on figures by index.
+        `wrap_kid` is how a figure refers to its content: a bare "mcid", an "mcr"
+        dictionary, a "child" struct element, or an mcr pointing at another page or at a
+        form's own content. `content_style` is how the page marks that content: the MCID
+        "inline", in a "named" property list, or in two "nested" sequences.
+        `extra_content` is appended to the page's content stream.
+
+        Takes: the arguments above. Returns: the path of the saved PDF.
         """
         path = os.path.join(self.input_dir, name)
-        colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+        pdf = pikepdf.new()
+        pdf.add_blank_page(page_size=(300, 300))
+        pdf.add_blank_page(page_size=(300, 300))
+        page = pdf.pages[0]
 
-        doc = fitz.open()
-        page = doc.new_page(width=300, height=300)
+        if figure_images is None:
+            figure_images = [[i] for i in range(len(image_sizes))]
+        figure_images = figure_images + [[]] * extra_figures_without_image
+        # An image belongs to the marked content of the first figure that lists it, so a
+        # figure listing two images gets both inside one MCID.
+        mcid_of_figure = {n: n for n, images in enumerate(figure_images) if images}
+        owner = {i: n for n, images in enumerate(figure_images) for i in images}
+
+        xobjects = pikepdf.Dictionary()
         for i, (w, h) in enumerate(image_sizes):
-            page.insert_image(
-                fitz.Rect(10, 10, 110, 110), stream=_png_bytes((w, h), colors[i % len(colors)])
+            xobjects[f"/Im{i}"] = pdf.make_stream(
+                bytes((i * 60, 0, 0)) * (w * h),
+                Type=pikepdf.Name.XObject,
+                Subtype=pikepdf.Name.Image,
+                Width=w,
+                Height=h,
+                ColorSpace=pikepdf.Name.DeviceRGB,
+                BitsPerComponent=8,
             )
-        doc.save(path)
-        doc.close()
+        content = [
+            f"q 50 0 0 50 0 0 cm /Im{i} Do Q" for i in range(len(image_sizes)) if i not in owner
+        ]
+        properties = pikepdf.Dictionary()
+        for n, mcid in mcid_of_figure.items():
+            draws = " ".join(f"q 100 0 0 100 10 10 cm /Im{i} Do Q" for i in figure_images[n])
+            marks = f"<</MCID {mcid}>>"
+            if content_style == "named":
+                properties[f"/P{mcid}"] = pikepdf.Dictionary(MCID=mcid)
+                marks = f"/P{mcid}"
+            if content_style == "nested":
+                draws = f"/Span {marks} BDC {draws} EMC"
+            content.append(f"/Figure {marks} BDC {draws} EMC")
+        content.append(extra_content)
+        page.obj.Resources = pikepdf.Dictionary(XObject=xobjects, Properties=properties)
+        page.obj.Contents = pdf.make_stream("\n".join(content).encode())
 
-        if not tagged:
-            return path
-
-        alt_indices = alt_indices or {}
-        figure_count = len(image_sizes) + extra_figures_without_image
-        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
-            page_obj = pdf.pages[0].obj
+        if tagged:
+            alt_indices = alt_indices or {}
             elements = []
-            for fig_n in range(figure_count):
-                elem = pikepdf.Dictionary(S=pikepdf.Name("/Figure"), Pg=page_obj)
-                if fig_n in alt_indices:
-                    elem["/Alt"] = pikepdf.String(alt_indices[fig_n])
+            for n in range(len(figure_images)):
+                elem = pikepdf.Dictionary(S=pikepdf.Name.Figure, Pg=page.obj)
+                if n in mcid_of_figure:
+                    mcr = pikepdf.Dictionary(Type=pikepdf.Name.MCR, MCID=mcid_of_figure[n])
+                    if wrap_kid == "mcid":
+                        elem.K = mcid_of_figure[n]
+                    elif wrap_kid == "mcr":
+                        elem.K = mcr
+                    elif wrap_kid == "child":
+                        elem.K = pikepdf.Dictionary(S=pikepdf.Name.Span, K=mcid_of_figure[n])
+                    elif wrap_kid == "mcr_other_page":
+                        mcr.Pg = pdf.pages[1].obj
+                        elem.K = mcr
+                    else:
+                        mcr.Stm = pdf.make_stream(b"")
+                        elem.K = mcr
+                if n in alt_indices:
+                    elem.Alt = pikepdf.String(alt_indices[n])
                 elements.append(pdf.make_indirect(elem))
             pdf.Root.StructTreeRoot = pdf.make_indirect(
-                pikepdf.Dictionary(Type=pikepdf.Name("/StructTreeRoot"), K=pikepdf.Array(elements))
+                pikepdf.Dictionary(Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array(elements))
             )
+
+        pdf.save(path)
+        pdf.close()
+        return path
+
+    @staticmethod
+    def _image_size(candidate: FigureCandidate) -> tuple[int, int]:
+        """Takes: a candidate. Returns: the pixel size of the image it would send."""
+        with Image.open(io.BytesIO(candidate.image_bytes)) as image:
+            return image.size
+
+    @staticmethod
+    def _recompress_first_image_as_jpx(path: str, size: tuple[int, int]) -> None:
+        """Takes: a PDF from `_write_tagged_pdf` and its first image's size. Rewrites that
+        image as JPEG 2000, a format Claude can't read.
+        """
+        jpx = io.BytesIO()
+        Image.new("RGB", size, color=(200, 0, 0)).save(jpx, format="JPEG2000")
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            pdf.pages[0].resources.XObject.Im0.write(jpx.getvalue(), filter=pikepdf.Name.JPXDecode)
             pdf.save(path)
 
-        return path
+    @parameterized.expand([("mcid",), ("mcr",), ("child",)])
+    def test_collect_figures_sends_the_image_each_figure_draws(self, wrap_kid) -> None:
+        # Figures listed in the opposite order to the page's images.
+        path = self._write_tagged_pdf(
+            image_sizes=((200, 150), (300, 100)), figure_images=[[1], [0]], wrap_kid=wrap_kid
+        )
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(300, 100), (200, 150)])
+
+    @parameterized.expand([("named",), ("nested",)])
+    def test_collect_figures_finds_the_image_however_the_content_is_marked(
+        self, content_style
+    ) -> None:
+        path = self._write_tagged_pdf(
+            image_sizes=((200, 150), (300, 100)),
+            figure_images=[[1]],
+            content_style=content_style,
+        )
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(300, 100)])
+
+    def test_collect_figures_renders_a_page_whose_content_cannot_be_read(self) -> None:
+        path = self._write_tagged_pdf(
+            image_sizes=((200, 150),), extra_content="/Span <</MCID 0>> BDC Do EMC"
+        )
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
+
+    def test_collect_figures_renders_the_page_for_an_image_with_no_size(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((200, 150),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            del pdf.pages[0].resources.XObject.Im0.Width
+            pdf.save(path)
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
+
+    def test_collect_figures_ignores_page_images_that_are_not_figures(self) -> None:
+        # Image 0 is page decoration that no figure points at.
+        path = self._write_tagged_pdf(image_sizes=((200, 150), (300, 100)), figure_images=[[1]])
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(300, 100)])
+
+    def test_collect_figures_keeps_images_in_place_after_a_described_figure(self) -> None:
+        path = self._write_tagged_pdf(
+            image_sizes=((200, 150), (300, 100)), alt_indices={0: "already described"}
+        )
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(300, 100)])
+
+    def test_collect_figures_judges_decorative_from_the_figures_own_image(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 10), (200, 200)), figure_images=[[1], [0]])
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([c.decorative for c in candidates], [False, True])
+
+    @parameterized.expand(
+        [
+            ("two_images", [[0, 1]], "mcid"),
+            ("content_on_another_page", [[0]], "mcr_other_page"),
+            ("content_in_a_form", [[0]], "mcr_form_stream"),
+        ]
+    )
+    def test_collect_figures_renders_the_page_when_no_single_image_is_the_figure(
+        self, _name, figure_images, wrap_kid
+    ) -> None:
+        path = self._write_tagged_pdf(
+            image_sizes=((200, 150), (300, 100)), figure_images=figure_images, wrap_kid=wrap_kid
+        )
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        # A 300pt page rendered at 120 dpi.
+        self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
 
     def test_collect_figures_returns_candidate_with_extracted_image(self) -> None:
         path = self._write_tagged_pdf(image_sizes=[(200, 200)])
@@ -1510,6 +1669,29 @@ class AltTextAdapterTests(SimpleTestCase):
         self.assertFalse(candidate.decorative)
         self.assertTrue(candidate.image_bytes)
         self.assertIn(candidate.media_type, ("image/png", "image/jpeg"))
+
+    @parameterized.expand([("small", (300, 100), (300, 100)), ("huge", (4000, 2000), (1568, 784))])
+    def test_collect_figures_converts_a_format_claude_cannot_read(
+        self, _name, size, sent_size
+    ) -> None:
+        path = self._write_tagged_pdf(image_sizes=(size,))
+        self._recompress_first_image_as_jpx(path, size)
+
+        candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
+
+        self.assertEqual(candidate.media_type, "image/jpeg")
+        self.assertEqual(self._image_size(candidate), sent_size)
+
+    @patch.object(AltTextPikePdfAdapter, "MAX_CONVERTED_SOURCE_AREA_PX", 100)
+    def test_collect_figures_renders_the_page_instead_of_converting_an_enormous_image(
+        self,
+    ) -> None:
+        path = self._write_tagged_pdf(image_sizes=((300, 100),))
+        self._recompress_first_image_as_jpx(path, (300, 100))
+
+        candidates = AltTextPikePdfAdapter().collect_figures(path)
+
+        self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
 
     def test_collect_figures_skips_figures_that_already_have_alt(self) -> None:
         path = self._write_tagged_pdf(

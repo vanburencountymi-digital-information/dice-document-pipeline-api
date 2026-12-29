@@ -27,6 +27,7 @@ from typing import Any
 import pikepdf
 import pymupdf as fitz
 
+from remediation.marked_content import marked_content_properties, struct_kids
 from remediation.ocr_truth import compare_scores, score_pdf
 
 HEADING_TAGS = {"/H", "/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
@@ -49,13 +50,6 @@ WORSE_IF_LOWER = ("headings",)
 # Shown in a comparison, but a change is not automatically bad (more lists might be a
 # split list or a newly found list), so it never fails a check on its own.
 NEUTRAL = ("words", "lists", "list_items", "tables", "figures", "links", "words_added_to_source")
-
-
-def _kids(node: pikepdf.Object) -> list[Any]:
-    kids = node.get("/K")
-    if kids is None:
-        return []
-    return list(kids) if isinstance(kids, pikepdf.Array) else [kids]
 
 
 @dataclass
@@ -105,7 +99,7 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
                 target.list_sizes.append(
                     sum(
                         1
-                        for k in _kids(node)
+                        for k in struct_kids(node)
                         if isinstance(k, pikepdf.Dictionary) and str(k.get("/S", "")) == "/LI"
                     )
                 )
@@ -121,7 +115,7 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
             elif tag == "/Link":
                 target.links += 1
         headers = 1 if tag == "/TH" else 0
-        for kid in _kids(node):
+        for kid in struct_kids(node):
             if isinstance(kid, pikepdf.Dictionary):
                 headers += visit(kid, page)
         if target is not None:
@@ -131,7 +125,7 @@ def _structure_by_page(pdf: pikepdf.Pdf) -> tuple[dict[int, _PageStructure], lis
                 target.tables_without_headers += 1
         return headers
 
-    for kid in _kids(root):
+    for kid in struct_kids(root):
         if isinstance(kid, pikepdf.Dictionary):
             visit(kid, None)
     return pages, order
@@ -153,12 +147,7 @@ def _marked_as(operands: Any, resources: pikepdf.Object | None) -> Mark | None:
     """
     if str(operands[0]) == "/Artifact":
         return Mark.ARTIFACT
-    if len(operands) < 2:
-        return None
-    properties = operands[1]
-    if isinstance(properties, pikepdf.Name):
-        named = resources.get("/Properties") if resources is not None else None
-        properties = named.get(str(properties)) if named is not None else None
+    properties = marked_content_properties(operands, resources)
     has_mcid = properties is not None and "/MCID" in properties
     return Mark.TAGGED if has_mcid else None
 
