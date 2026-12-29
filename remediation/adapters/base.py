@@ -121,7 +121,12 @@ class FigureCandidate:
     page_number: int
     image_bytes: bytes
     media_type: ImageMediaType
-    decorative: bool
+    # The image is the whole page, because the figure's own couldn't be had.
+    is_page_render: bool = False
+
+
+# The alt text of an image that carries no information.
+DECORATIVE_ALT = ""
 
 
 class AltTextAdapter(Adapter):
@@ -139,7 +144,10 @@ class AltTextAdapter(Adapter):
     def write_alt_text(
         self, pdf_path: str, *, output_dir: str, alt_by_ref: dict[tuple[int, int], str]
     ) -> str:
-        pass
+        """Takes: a PDF, a folder and each figure's answer. Text describes the figure,
+        `DECORATIVE_ALT` hides it from screen readers where that is safe (ADR 0053), and a
+        figure with no entry is left as it was. Returns: the path of the new PDF.
+        """
 
 
 class AltTextClient(Adapter):
@@ -155,8 +163,8 @@ class AltTextClient(Adapter):
         page_number: int,
     ) -> str:
         """Takes: the image, its media type, the document title and the page number.
-        Returns: complete, non-empty alt text. Raises `NoDescriptionError` if the API answers
-        with no text or an unfinished one, and `AdapterError` if the call itself fails.
+        Returns: complete alt text, or `DECORATIVE_ALT`. Raises `NoDescriptionError` if the
+        API answers with no text or an unfinished one, and `AdapterError` if the call fails.
         """
 
 

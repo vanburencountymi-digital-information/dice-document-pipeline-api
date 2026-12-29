@@ -3,12 +3,19 @@ import base64
 import anthropic
 from anthropic.types import ImageBlockParam, MessageParam, TextBlockParam
 
-from remediation.adapters.base import AltTextClient, ImageMediaType, NoDescriptionError
+from remediation.adapters.base import (
+    DECORATIVE_ALT,
+    AltTextClient,
+    ImageMediaType,
+    NoDescriptionError,
+)
 
 DEFAULT_MODEL = "claude-sonnet-5"
 # A ceiling, not a target: it covers any thinking as well as the description, which the prompt
 # keeps short. Too low and the reply is empty or cut off mid-sentence.
 MAX_ALT_TEXT_TOKENS = 1024
+# What the prompt asks Claude to answer for an image that carries no information.
+DECORATIVE_REPLY = "Decorative image"
 
 
 class ClaudeVisionClient(AltTextClient):
@@ -52,7 +59,7 @@ class ClaudeVisionClient(AltTextClient):
             f"{context}\n\n"
             "Write a concise alt text description for this image suitable for a screen "
             "reader. Keep it under 125 characters. If the image is purely decorative (a "
-            "rule, border, or background), respond with exactly: Decorative image"
+            f"rule, border, or background), respond with exactly: {DECORATIVE_REPLY}"
         )
         content: list[ImageBlockParam | TextBlockParam] = [
             ImageBlockParam(
@@ -84,6 +91,8 @@ class ClaudeVisionClient(AltTextClient):
                 f"Claude Vision returned no complete description "
                 f"(stop_reason: {response.stop_reason})"
             )
+        if text.rstrip(".").casefold() == DECORATIVE_REPLY.casefold():
+            return DECORATIVE_ALT
         return text
 
     def _get_client(self) -> anthropic.Anthropic:

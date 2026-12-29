@@ -27,7 +27,7 @@ from typing import Any
 import pikepdf
 import pymupdf as fitz
 
-from remediation.marked_content import marked_content_properties, struct_kids
+from remediation.marked_content import marked_content_mcid, struct_kids
 from remediation.ocr_truth import compare_scores, score_pdf
 
 HEADING_TAGS = {"/H", "/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
@@ -147,9 +147,7 @@ def _marked_as(operands: Any, resources: pikepdf.Object | None) -> Mark | None:
     """
     if str(operands[0]) == "/Artifact":
         return Mark.ARTIFACT
-    properties = marked_content_properties(operands, resources)
-    has_mcid = properties is not None and "/MCID" in properties
-    return Mark.TAGGED if has_mcid else None
+    return Mark.TAGGED if marked_content_mcid(operands, resources) is not None else None
 
 
 def _strip_tagged_text(

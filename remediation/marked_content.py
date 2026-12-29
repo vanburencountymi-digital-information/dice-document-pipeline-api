@@ -31,3 +31,12 @@ def marked_content_properties(
         named = resources.get("/Properties") if resources is not None else None
         properties = named.get(str(properties)) if named is not None else None
     return properties
+
+
+def marked_content_mcid(operands: Any, resources: pikepdf.Object | None) -> int | None:
+    """Takes: the operands of a BMC/BDC operator, and the resources of its page or form.
+    Returns: the MCID of the content it opens, or None if it has none.
+    """
+    properties = marked_content_properties(operands, resources)
+    mcid = None if properties is None else properties.get("/MCID")
+    return None if mcid is None else int(mcid)

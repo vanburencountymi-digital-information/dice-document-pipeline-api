@@ -1349,12 +1349,6 @@ class FontRepairAdapterCidSetTests(SimpleTestCase):
                 self.assertEqual(bytes(descriptor_out["/CIDSet"].read_bytes()), expected)
 
 
-def _png_bytes(size: tuple[int, int], color: tuple[int, int, int]) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", size, color=color).save(buf, format="PNG")
-    return buf.getvalue()
-
-
 class FontRepairOutlineFallbackTests(SimpleTestCase):
     """Calibri-style fonts with no `cmap` and glyph ids that are not a fixed offset from Unicode:
     the adapter matches outlines against Carlito. Uses tiny synthetic fonts and a stand-in
@@ -1465,6 +1459,9 @@ class AltTextAdapterTests(SimpleTestCase):
         wrap_kid: Literal["mcid", "mcr", "child", "mcr_other_page", "mcr_form_stream"] = "mcid",
         content_style: Literal["inline", "named", "nested"] = "inline",
         extra_content: str = "",
+        parent_tag: str = "Document",
+        figure_extra: str = "",
+        enclosing_tag: str = "",
     ) -> str:
         """Builds a one-page PDF with one embedded image per `image_sizes`, each drawn in
         its own marked content (`/MCID` = its index), then, unless `tagged=False`, a struct
@@ -1477,7 +1474,9 @@ class AltTextAdapterTests(SimpleTestCase):
         dictionary, a "child" struct element, or an mcr pointing at another page or at a
         form's own content. `content_style` is how the page marks that content: the MCID
         "inline", in a "named" property list, or in two "nested" sequences.
-        `extra_content` is appended to the page's content stream.
+        `extra_content` is appended to the page's content stream. The figures sit under a
+        `parent_tag` element. `figure_extra` is drawn inside each figure's marked content,
+        and `enclosing_tag` wraps that content in another tagged sequence.
 
         Takes: the arguments above. Returns: the path of the saved PDF.
         """
@@ -1518,7 +1517,10 @@ class AltTextAdapterTests(SimpleTestCase):
                 marks = f"/P{mcid}"
             if content_style == "nested":
                 draws = f"/Span {marks} BDC {draws} EMC"
-            content.append(f"/Figure {marks} BDC {draws} EMC")
+            sequence = f"/Figure {marks} BDC {draws} {figure_extra} EMC"
+            if enclosing_tag:
+                sequence = f"/{enclosing_tag} <</MCID 99>> BDC {sequence} EMC"
+            content.append(sequence)
         content.append(extra_content)
         page.obj.Resources = pikepdf.Dictionary(XObject=xobjects, Properties=properties)
         page.obj.Contents = pdf.make_stream("\n".join(content).encode())
@@ -1545,8 +1547,21 @@ class AltTextAdapterTests(SimpleTestCase):
                 if n in alt_indices:
                     elem.Alt = pikepdf.String(alt_indices[n])
                 elements.append(pdf.make_indirect(elem))
+            parent = pdf.make_indirect(
+                pikepdf.Dictionary(S=pikepdf.Name(f"/{parent_tag}"), K=pikepdf.Array(elements))
+            )
+            for elem in elements:
+                elem.P = parent
+            owners = pikepdf.Array(
+                [elements[n] if n in mcid_of_figure else None for n in range(len(elements))]
+            )
+            page.obj.StructParents = 0
             pdf.Root.StructTreeRoot = pdf.make_indirect(
-                pikepdf.Dictionary(Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array(elements))
+                pikepdf.Dictionary(
+                    Type=pikepdf.Name.StructTreeRoot,
+                    K=parent,
+                    ParentTree=pikepdf.Dictionary(Nums=pikepdf.Array([0, owners])),
+                )
             )
 
         pdf.save(path)
@@ -1631,13 +1646,6 @@ class AltTextAdapterTests(SimpleTestCase):
 
         self.assertEqual([self._image_size(c) for c in candidates], [(300, 100)])
 
-    def test_collect_figures_judges_decorative_from_the_figures_own_image(self) -> None:
-        path = self._write_tagged_pdf(image_sizes=((10, 10), (200, 200)), figure_images=[[1], [0]])
-
-        candidates = AltTextPikePdfAdapter().collect_figures(path)
-
-        self.assertEqual([c.decorative for c in candidates], [False, True])
-
     @parameterized.expand(
         [
             ("two_images", [[0, 1]], "mcid"),
@@ -1656,6 +1664,7 @@ class AltTextAdapterTests(SimpleTestCase):
 
         # A 300pt page rendered at 120 dpi.
         self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
+        self.assertTrue(candidates[0].is_page_render)
 
     def test_collect_figures_returns_candidate_with_extracted_image(self) -> None:
         path = self._write_tagged_pdf(image_sizes=[(200, 200)])
@@ -1666,7 +1675,6 @@ class AltTextAdapterTests(SimpleTestCase):
         candidate = candidates[0]
         self.assertEqual(candidate.ref, (0, 0))
         self.assertEqual(candidate.page_number, 1)
-        self.assertFalse(candidate.decorative)
         self.assertTrue(candidate.image_bytes)
         self.assertIn(candidate.media_type, ("image/png", "image/jpeg"))
 
@@ -1692,6 +1700,31 @@ class AltTextAdapterTests(SimpleTestCase):
         candidates = AltTextPikePdfAdapter().collect_figures(path)
 
         self.assertEqual([self._image_size(c) for c in candidates], [(500, 500)])
+
+    def test_collect_figures_shows_a_transparent_image_as_the_page_does(self) -> None:
+        # All black, with the shape held only in the soft mask: without it, a black square.
+        path = self._write_tagged_pdf(image_sizes=((100, 100),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            image = pdf.pages[0].resources.XObject.Im0
+            image.write(bytes(100 * 100 * 3))
+            image.SMask = pdf.make_stream(
+                bytes(50 * 100) + bytes((255,)) * (50 * 100),
+                Type=pikepdf.Name.XObject,
+                Subtype=pikepdf.Name.Image,
+                Width=100,
+                Height=100,
+                ColorSpace=pikepdf.Name.DeviceGray,
+                BitsPerComponent=8,
+            )
+            pdf.save(path)
+
+        candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
+
+        with Image.open(io.BytesIO(candidate.image_bytes)) as sent:
+            top, bottom = sent.convert("L").getpixel((50, 10)), sent.convert("L").getpixel((50, 90))
+        self.assertGreater(top, 240)
+        self.assertLess(bottom, 15)
+        self.assertFalse(candidate.is_page_render)
 
     def test_collect_figures_skips_figures_that_already_have_alt(self) -> None:
         path = self._write_tagged_pdf(
@@ -1725,13 +1758,13 @@ class AltTextAdapterTests(SimpleTestCase):
 
         self.assertEqual(candidates, [])
 
-    def test_collect_figures_flags_small_image_as_decorative(self) -> None:
-        path = self._write_tagged_pdf(image_sizes=[(10, 10)])
+    def test_collect_figures_sends_tiny_images_too(self) -> None:
+        # Claude decides what is decorative: a tiny image can be a ticked checkbox.
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
 
         candidates = AltTextPikePdfAdapter().collect_figures(path)
 
-        self.assertEqual(len(candidates), 1)
-        self.assertTrue(candidates[0].decorative)
+        self.assertEqual([self._image_size(c) for c in candidates], [(10, 10)])
 
     def test_collect_figures_falls_back_to_full_page_render_when_no_matching_image(self) -> None:
         path = self._write_tagged_pdf(image_sizes=[(200, 200)], extra_figures_without_image=1)
@@ -1741,7 +1774,6 @@ class AltTextAdapterTests(SimpleTestCase):
         self.assertEqual(len(candidates), 2)
         fallback = candidates[1]
         self.assertEqual(fallback.ref, (0, 1))
-        self.assertFalse(fallback.decorative)
         self.assertEqual(fallback.media_type, "image/png")
         self.assertTrue(fallback.image_bytes)
 
@@ -1754,19 +1786,109 @@ class AltTextAdapterTests(SimpleTestCase):
 
         self.assertEqual(result, os.path.join(self.output_dir, "document.pdf"))
 
-    def test_write_alt_text_sets_alt_only_for_non_empty_values(self) -> None:
-        path = self._write_tagged_pdf(image_sizes=[(200, 200), (200, 200)])
+    @staticmethod
+    def _tagging(path: str) -> tuple[list[str], list[str], list[bool]]:
+        """Takes: a PDF from `_write_tagged_pdf`. Returns: each remaining figure's `/Alt`,
+        the page's marked-content operators, and whether each MCID still has an owner.
+        """
+        with pikepdf.open(path) as pdf:
+            tree = pdf.Root.StructTreeRoot
+            figures = [str(figure.get("/Alt", "")) for figure in tree.K.K]
+            marks = [
+                f"{instruction.operands[0]} {instruction.operator}"
+                for instruction in pikepdf.parse_content_stream(pdf.pages[0])
+                if str(instruction.operator) in ("BDC", "BMC")
+            ]
+            owned = [owner is not None for owner in tree.ParentTree.Nums[1]]
+        return figures, marks, owned
+
+    @parameterized.expand([("mcid",), ("mcr",)])
+    def test_write_alt_text_marks_a_decorative_figure_as_an_artifact(self, wrap_kid) -> None:
+        path = self._write_tagged_pdf(image_sizes=((200, 200), (10, 10)), wrap_kid=wrap_kid)
 
         result = AltTextPikePdfAdapter().write_alt_text(
-            path,
-            output_dir=self.output_dir,
-            alt_by_ref={(0, 0): "a red square", (0, 1): ""},
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): "a red square", (0, 1): ""}
+        )
+
+        self.assertEqual(
+            self._tagging(result),
+            (["a red square"], ["/Figure BDC", "/Artifact BMC"], [True, False]),
+        )
+
+    @parameterized.expand(
+        [
+            ("parent_does_not_list_it",),
+            ("another_element_shares_its_content",),
+            ("parent_tree_is_too_short",),
+            ("parent_tree_names_someone_else",),
+            ("page_closes_more_than_it_opens",),
+            ("page_has_no_parent_tree_entry",),
+        ]
+    )
+    def test_write_alt_text_leaves_a_figure_alone_when_the_file_is_damaged(self, damage) -> None:
+        path = self._write_tagged_pdf(image_sizes=((200, 200), (10, 10)))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            tree = pdf.Root.StructTreeRoot
+            described, tiny = tree.K.K[0], tree.K.K[1]
+            if damage == "parent_does_not_list_it":
+                tiny.P = pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect))
+            elif damage == "another_element_shares_its_content":
+                described.K = pikepdf.Array([0, 1])
+            elif damage == "parent_tree_is_too_short":
+                tree.ParentTree.Nums[1] = pikepdf.Array([described])
+            elif damage == "page_has_no_parent_tree_entry":
+                del pdf.pages[0].obj.StructParents
+            elif damage == "parent_tree_names_someone_else":
+                tree.ParentTree.Nums[1] = pikepdf.Array([described, described])
+            elif damage == "page_closes_more_than_it_opens":
+                page = pdf.pages[0]
+                page.obj.Contents = pdf.make_stream(b"EMC " + page.obj.Contents.read_bytes())
+            else:
+                self.fail(f"unknown damage: {damage}")
+            pdf.save(path)
+
+        result = AltTextPikePdfAdapter().write_alt_text(
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): "a red square", (0, 1): ""}
         )
 
         with pikepdf.open(result) as pdf:
-            figures = list(pdf.Root.StructTreeRoot.K)
+            figures = pdf.Root.StructTreeRoot.K.K
             self.assertEqual(str(figures[0].Alt), "a red square")
-            self.assertNotIn("/Alt", figures[1])
+            self.assertEqual(len(figures), 2)
+            self.assertNotIn(b"/Artifact", pdf.pages[0].obj.Contents.read_bytes())
+
+    def test_write_alt_text_leaves_a_figure_with_no_answer_as_it_was(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((200, 200),), alt_indices={0: "image 1"})
+
+        result = AltTextPikePdfAdapter().write_alt_text(
+            path, output_dir=self.output_dir, alt_by_ref={}
+        )
+
+        self.assertEqual(self._tagging(result), (["image 1"], ["/Figure BDC"], [True]))
+
+    @parameterized.expand(
+        [
+            ("inside_a_link", {"parent_tag": "Link"}),
+            ("inside_other_tagged_content", {"enclosing_tag": "P"}),
+            ("also_draws_text", {"figure_extra": "BT (Total) Tj ET"}),
+            ("also_draws_a_shape", {"figure_extra": "0 0 10 10 re f"}),
+            ("holds_a_nested_sequence", {"figure_extra": "/Span <</MCID 7>> BDC EMC"}),
+            ("draws_two_images", {"figure_images": [[0, 1]]}),
+            ("is_a_child_element", {"wrap_kid": "child"}),
+        ]
+    )
+    def test_write_alt_text_keeps_the_tag_when_removing_it_might_hide_something(
+        self, _name, options
+    ) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 10), (10, 10)), **options)
+
+        result = AltTextPikePdfAdapter().write_alt_text(
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): ""}
+        )
+
+        figures, marks, _ = self._tagging(result)
+        self.assertTrue(figures)
+        self.assertNotIn("/Artifact BMC", marks)
 
     def test_collect_figures_raises_adapter_error_for_unopenable_pdf(self) -> None:
         bad_path = os.path.join(self.input_dir, "not-a-pdf.pdf")
@@ -1839,6 +1961,27 @@ class ClaudeVisionClientTests(SimpleTestCase):
             ClaudeVisionClient(api_key="test-key").describe(
                 b"fake-bytes", media_type="image/png", document_title="", page_number=1
             )
+
+    @parameterized.expand(
+        [
+            ("exact", "Decorative image"),
+            ("full_stop", "Decorative image."),
+            ("case", "decorative IMAGE"),
+        ]
+    )
+    @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
+    def test_describe_returns_nothing_for_a_decorative_image(
+        self, _name, reply, mock_anthropic_cls
+    ) -> None:
+        mock_anthropic_cls.return_value.messages.create.return_value = ClaudeReplyFactory(
+            content=[SimpleNamespace(type="text", text=reply)]
+        )
+
+        result = ClaudeVisionClient(api_key="test-key").describe(
+            b"fake-bytes", media_type="image/png", document_title="", page_number=1
+        )
+
+        self.assertEqual(result, "")
 
     @patch("remediation.adapters.alt_text.claude_vision.anthropic.Anthropic")
     def test_describe_sends_image_and_context_in_prompt(self, mock_anthropic_cls) -> None:

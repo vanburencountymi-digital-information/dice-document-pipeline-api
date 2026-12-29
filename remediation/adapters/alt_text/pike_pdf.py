@@ -1,14 +1,21 @@
+import io
 import logging
 import os
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 import pikepdf
 import pymupdf as fitz
+from PIL import Image
 
-from remediation.adapters.base import AltTextAdapter, FigureCandidate, ImageMediaType
-from remediation.marked_content import marked_content_properties, struct_kids
+from remediation.adapters.base import (
+    DECORATIVE_ALT,
+    AltTextAdapter,
+    FigureCandidate,
+    ImageMediaType,
+)
+from remediation.marked_content import marked_content_mcid, struct_kids
 
 LOGGER = logging.getLogger(__name__)
 
@@ -18,6 +25,41 @@ LOGGER = logging.getLogger(__name__)
 # it "a known false alternative for AT users"). Without this exclusion, every figure
 # reaching this stage would already look "described" and get silently skipped.
 _PLACEHOLDER_ALT_PATTERN = re.compile(r"^image \d+$")
+
+# A figure is only turned into an artifact directly under one of these. Under a link, say,
+# removing it would leave the link with nothing to read.
+_ARTIFACT_SAFE_PARENTS = {"/Document", "/Part", "/Art", "/Sect", "/Div"}
+
+# Operators that change drawing state or clip, but put nothing on the page.
+_NON_PAINTING_OPERATORS = {
+    "q",
+    "Q",
+    "cm",
+    "gs",
+    "w",
+    "J",
+    "j",
+    "M",
+    "d",
+    "ri",
+    "i",
+    "g",
+    "G",
+    "rg",
+    "RG",
+    "k",
+    "K",
+    "cs",
+    "CS",
+    "sc",
+    "SC",
+    "scn",
+    "SCN",
+    "re",
+    "W",
+    "W*",
+    "n",
+}
 
 # PyMuPDF's `extract_image()` "ext" -> the media type Claude Vision actually accepts.
 # An embedded format outside this set (e.g. jpx, tiff) is converted to JPEG, or the page is
@@ -48,8 +90,6 @@ class PikePdfAdapter(AltTextAdapter):
     """
 
     MAX_STRUCT_TREE_DEPTH = 30
-    # Images with a smaller area are treated as decorative: no Claude call.
-    MIN_DECORATIVE_AREA_PX = 60 * 60
     # Claude scales larger images down anyway, so converting them any bigger only adds bytes.
     MAX_CONVERTED_SIDE_PX = 1568
     # Images declaring a larger area than this aren't converted (a 600 dpi letter page is
@@ -85,7 +125,7 @@ class PikePdfAdapter(AltTextAdapter):
                     page = doc[page_idx]
 
                     for fig_n, image in enumerate(images_by_page[page_idx]):
-                        image_bytes, media_type, decorative = self._extract_candidate_image(
+                        image_bytes, media_type, is_page_render = self._extract_candidate_image(
                             doc, page, image
                         )
                         candidates.append(
@@ -94,7 +134,7 @@ class PikePdfAdapter(AltTextAdapter):
                                 page_number=page_idx + 1,
                                 image_bytes=image_bytes,
                                 media_type=media_type,
-                                decorative=decorative,
+                                is_page_render=is_page_render,
                             )
                         )
         except Exception as exc:
@@ -107,8 +147,11 @@ class PikePdfAdapter(AltTextAdapter):
     ) -> str:
         """Writes `alt_by_ref`'s strings back to their matching `<Figure>` elements (re-
         walked fresh, same as `collect_figures`) and saves into `output_dir` under the same
-        filename. Same as v1: a falsy alt (decorative, empty string) leaves `/Alt` unset
-        rather than writing an empty string.
+        filename. `DECORATIVE_ALT` turns the figure into an artifact, which screen readers
+        skip, when that is safe to do; otherwise it stays tagged (ADR 0053). A figure with no
+        entry is left as it was.
+
+        Takes: the PDF, a folder and each figure's answer. Returns: the path of the new PDF.
         """
         os.makedirs(output_dir, exist_ok=True)
         output_path = os.path.join(output_dir, os.path.basename(pdf_path))
@@ -116,16 +159,180 @@ class PikePdfAdapter(AltTextAdapter):
         try:
             with pikepdf.open(pdf_path) as pdf:
                 figures_by_page = self._walk_figures(pdf)
+                references = None
                 for page_idx, page_figs in figures_by_page.items():
+                    decorative = []
                     for fig_n, elem in enumerate(page_figs):
                         alt = alt_by_ref.get((page_idx, fig_n))
                         if alt:
                             elem["/Alt"] = pikepdf.String(alt)
+                        elif alt == DECORATIVE_ALT:
+                            decorative.append(elem)
+                    if decorative:
+                        if references is None:
+                            references = self._mcid_references(pdf.Root.StructTreeRoot)
+                        self._mark_as_artifacts(pdf, pdf.pages[page_idx], decorative, references)
                 pdf.save(output_path)
         except Exception as exc:
             self.raise_adapter_error(f"pikepdf failed to write alt text: {exc}")
 
         return output_path
+
+    def _mark_as_artifacts(
+        self,
+        pdf: pikepdf.Pdf,
+        page: pikepdf.Page,
+        figures: list[pikepdf.Object],
+        references: Counter[tuple[tuple[int, int], int]],
+    ) -> None:
+        """Takes each figure out of the struct tree and marks what it draws as an artifact.
+        A figure is left alone unless it plainly draws one image and nothing else.
+
+        Takes: the PDF, a page of it, decorative figures on that page, and how many times
+        the struct tree points at each (page, MCID).
+        """
+        try:
+            instructions = list(pikepdf.parse_content_stream(page))
+            sequences = self._image_only_sequences(instructions, page.resources)
+            if "/StructParents" not in page.obj:
+                return  # nothing records which element owns this page's content
+            parent_tree = pikepdf.NumberTree(pdf.Root.StructTreeRoot.ParentTree)
+            owners = parent_tree[int(page.obj.StructParents)]
+
+            removed: dict[tuple[int, int], tuple[pikepdf.Object, set[tuple[int, int]]]] = {}
+            for figure in figures:
+                mcid = self._sole_mcid(figure, page)
+                # Content a second element points at has to stay for that one.
+                if mcid not in sequences or references[page.obj.objgen, mcid] != 1:
+                    continue
+                if not self._can_remove(figure, owners, mcid):
+                    continue
+                instructions[sequences[mcid]] = pikepdf.ContentStreamInstruction(
+                    [pikepdf.Name.Artifact], pikepdf.Operator("BMC")
+                )
+                parent = figure.P
+                removed.setdefault(parent.objgen, (parent, set()))[1].add(figure.objgen)
+                owners[mcid] = None
+
+            for parent, gone in removed.values():
+                parent.K = pikepdf.Array(
+                    [
+                        kid
+                        for kid in struct_kids(parent)
+                        if not (isinstance(kid, pikepdf.Object) and kid.objgen in gone)
+                    ]
+                )
+            if removed:
+                page.obj.Contents = pdf.make_stream(pikepdf.unparse_content_stream(instructions))
+        except Exception as exc:
+            # A half-edited page must not be saved, so this fails the step.
+            self.raise_adapter_error(f"could not mark a page's decorative figures: {exc}")
+
+    def _can_remove(self, figure: pikepdf.Object, owners: pikepdf.Object, mcid: int) -> bool:
+        """Takes: a figure, its page's ParentTree entry and its MCID. Returns: whether the
+        struct tree agrees about the figure well enough to take it out.
+        """
+        parent = figure.get("/P")
+        return (
+            parent is not None
+            and str(parent.get("/S", "")) in _ARTIFACT_SAFE_PARENTS
+            # Something else may refer to the element by its ID.
+            and "/ID" not in figure
+            # Direct objects all share one object id, so siblings couldn't be told apart.
+            and figure.is_indirect
+            and any(self._is_same(kid, figure) for kid in struct_kids(parent))
+            and mcid < len(owners)
+            and isinstance(owners[mcid], pikepdf.Object)
+            and self._is_same(owners[mcid], figure)
+        )
+
+    def _is_same(self, kid: object, element: pikepdf.Object) -> bool:
+        """Takes: a `/K` entry and an element. Returns: whether the entry is that element."""
+        return isinstance(kid, pikepdf.Object) and kid.objgen == element.objgen
+
+    def _mcid_references(self, tree: pikepdf.Object) -> Counter[tuple[tuple[int, int], int]]:
+        """Takes: the struct tree root. Returns: how many times it points at each
+        (page object id, MCID).
+        """
+        references: Counter[tuple[tuple[int, int], int]] = Counter()
+        pending: list[tuple[object, pikepdf.Object | None, int]] = [(tree, None, 0)]
+        while pending:
+            node, page, depth = pending.pop()
+            if isinstance(node, int):
+                if page is not None:
+                    references[page.objgen, node] += 1
+                continue
+            if not isinstance(node, pikepdf.Dictionary) or depth > self.MAX_STRUCT_TREE_DEPTH:
+                continue
+            page = node.get("/Pg", page)
+            if "/MCID" in node:
+                # With `/Stm` the MCID counts within a form's content, not the page's.
+                if "/Stm" not in node:
+                    pending.append((int(node.MCID), page, depth))
+                continue
+            pending.extend((kid, page, depth + 1) for kid in struct_kids(node))
+        return references
+
+    def _image_only_sequences(
+        self, instructions: list, resources: pikepdf.Object
+    ) -> dict[int, int]:
+        """Finds the marked content that can safely become an artifact: not inside other
+        marked content, and drawing exactly one image and nothing else.
+
+        Takes: a page's instructions and resources. Returns: MCID to the position of the
+        instruction that opens it.
+        """
+        xobjects: pikepdf.Object | dict = resources.get("/XObject", {})
+        found: dict[int, int] = {}
+        seen: Counter[int] = Counter()
+        depth = 0
+        opened: tuple[int, int] | None = None  # MCID and position of an outermost sequence
+        images, only_an_image = 0, True
+        for position, instruction in enumerate(instructions):
+            operator = str(instruction.operator)
+            if operator in ("BDC", "BMC"):
+                mcid = marked_content_mcid(instruction.operands, resources)
+                if mcid is not None:
+                    seen[mcid] += 1
+                if depth == 0 and mcid is not None:
+                    opened, images, only_an_image = (mcid, position), 0, True
+                elif depth > 0:
+                    only_an_image = False
+                depth += 1
+            elif operator == "EMC":
+                if depth == 0:
+                    return {}  # unbalanced, so what encloses what can't be trusted
+                depth -= 1
+                if depth == 0 and opened is not None:
+                    if only_an_image and images == 1:
+                        found[opened[0]] = opened[1]
+                    opened = None
+            elif operator == "Do":
+                xobject = xobjects.get(str(instruction.operands[0]))
+                if xobject is not None and xobject.get("/Subtype") == pikepdf.Name.Image:
+                    images += 1
+                else:
+                    only_an_image = False
+            elif operator not in _NON_PAINTING_OPERATORS:
+                only_an_image = False
+        # An MCID used twice has content somewhere this wouldn't cover.
+        return {mcid: position for mcid, position in found.items() if seen[mcid] == 1}
+
+    def _sole_mcid(self, element: pikepdf.Object, page: pikepdf.Page) -> int | None:
+        """Takes: a struct element and its page. Returns: its MCID if all it holds is one
+        piece of that page's marked content, else None.
+        """
+        kids = struct_kids(element)
+        if len(kids) != 1:
+            return None
+        if isinstance(kids[0], int):
+            return kids[0]
+        # A child element would be removed along with the figure while the ParentTree still
+        # pointed at it, so only a direct reference to content counts.
+        if "/MCID" not in kids[0]:
+            return None
+        mcids = self._mcids(element, page)
+        return mcids[0] if mcids else None
 
     def _image_for_each_figure(
         self, page: pikepdf.Page, figures: list[pikepdf.Object]
@@ -174,9 +381,9 @@ class PikePdfAdapter(AltTextAdapter):
             operator = str(instruction.operator)
             current = open_sequences[-1] if open_sequences else None
             if operator in ("BDC", "BMC"):
-                properties = marked_content_properties(instruction.operands, resources)
-                if properties is not None and "/MCID" in properties:
-                    current = int(properties["/MCID"])
+                mcid = marked_content_mcid(instruction.operands, resources)
+                if mcid is not None:
+                    current = mcid
                 open_sequences.append(current)
             elif operator == "EMC" and open_sequences:
                 open_sequences.pop()
@@ -212,35 +419,46 @@ class PikePdfAdapter(AltTextAdapter):
         self, doc: fitz.Document, page: fitz.Page, image: _EmbeddedImage | None
     ) -> tuple[bytes, ImageMediaType, bool]:
         """Takes: the document, the page and the figure's image (None renders the page).
-        Returns: the image bytes, their media type, and whether the figure is decorative.
+        Returns: the image bytes, their media type, and whether they are a page render.
         """
         if image is None:
-            image_bytes, media_type = self._render_page(page)
-            return image_bytes, media_type, False
-
-        if image.width * image.height < self.MIN_DECORATIVE_AREA_PX:
-            return b"", "image/png", True
+            return *self._render_page(page), True
 
         try:
             img_info = doc.extract_image(image.xref)
             resolved_media_type = _SUPPORTED_MEDIA_TYPES.get(img_info["ext"])
-            if resolved_media_type is None:
+            # A soft mask holds the transparency, which the extracted image lacks.
+            if resolved_media_type is None or img_info["smask"]:
                 if image.width * image.height > self.MAX_CONVERTED_SOURCE_AREA_PX:
                     raise ValueError("image too large to convert")
-                return self._convert_to_jpeg(doc, image.xref), "image/jpeg", False
+                jpeg = self._convert_to_jpeg(doc, image.xref, mask_xref=img_info["smask"])
+                return jpeg, "image/jpeg", False
             return img_info["image"], resolved_media_type, False
         except Exception:
-            image_bytes, media_type = self._render_page(page)
-            return image_bytes, media_type, False
+            return *self._render_page(page), True
 
-    def _convert_to_jpeg(self, doc: fitz.Document, xref: int) -> bytes:
-        """Takes: the document and an image's xref. Returns: the image as JPEG bytes."""
+    def _convert_to_jpeg(self, doc: fitz.Document, xref: int, *, mask_xref: int = 0) -> bytes:
+        """Takes: the document, an image's xref and its soft mask's (0 for none).
+        Returns: the image as JPEG bytes, on white where it is transparent.
+        """
         # JPEG and Claude can't take every colour space (CMYK, say), so force RGB.
         pix = fitz.Pixmap(fitz.csRGB, fitz.Pixmap(doc, xref))
         scale = self.MAX_CONVERTED_SIDE_PX / max(pix.width, pix.height)
         if scale < 1:
-            pix = fitz.Pixmap(pix, round(pix.width * scale), round(pix.height * scale))
-        return pix.tobytes("jpg")
+            pix = fitz.Pixmap(
+                pix, max(1, round(pix.width * scale)), max(1, round(pix.height * scale))
+            )
+        if not mask_xref:
+            return pix.tobytes("jpg")
+
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        mask_pix = fitz.Pixmap(doc, mask_xref)
+        mask = Image.frombytes("L", (mask_pix.width, mask_pix.height), mask_pix.samples)
+        on_white = Image.new("RGB", image.size, "white")
+        on_white.paste(image, mask=mask.resize(image.size))
+        output = io.BytesIO()
+        on_white.save(output, format="JPEG")
+        return output.getvalue()
 
     def _render_page(self, page: fitz.Page, dpi: int = 120) -> tuple[bytes, ImageMediaType]:
         mat = fitz.Matrix(dpi / 72, dpi / 72)
@@ -283,11 +501,7 @@ class PikePdfAdapter(AltTextAdapter):
             if needs_alt and page_idx is not None:
                 out[page_idx].append(node)
 
-        kids = node.get("/K")
-        if kids is None:
-            return
-        items = list(kids) if isinstance(kids, pikepdf.Array) else [kids]
-        for kid in items:
+        for kid in struct_kids(node):
             if isinstance(kid, pikepdf.Dictionary):
                 self._collect_figure_elements(
                     pdf, kid, page_map, out, depth=depth + 1, inherited_page=pg_ref

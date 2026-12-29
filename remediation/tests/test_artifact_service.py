@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from unittest.mock import create_autospec, patch
+from unittest.mock import call, create_autospec, patch
 
 import boto3
 from django.core.files.storage import default_storage
@@ -447,33 +447,73 @@ class AltTextServiceTests(TestCase):
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
         self.assertEqual(artifact.output_uri, expected_uri)
 
-    def test_run_calls_describe_once_per_non_decorative_candidate(self) -> None:
-        self.adapter.collect_figures.return_value = [
+    @staticmethod
+    def _figures(*images: bytes) -> list[FigureCandidate]:
+        """Takes: each figure's image. Returns: figures on page 1, in that order."""
+        return [
             FigureCandidate(
-                ref=(0, 0),
-                page_number=1,
-                image_bytes=b"a",
-                media_type="image/png",
-                decorative=False,
-            ),
-            FigureCandidate(
-                ref=(0, 1), page_number=1, image_bytes=b"", media_type="", decorative=True
-            ),
+                ref=(0, fig_n), page_number=1, image_bytes=image, media_type="image/png"
+            )
+            for fig_n, image in enumerate(images)
         ]
+
+    def test_run_asks_once_for_each_different_image(self) -> None:
+        self.adapter.collect_figures.return_value = self._figures(b"a", b"bullet", b"bullet")
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
-        self.client.describe.return_value = "a red square"
+        self.client.describe.side_effect = ["a red square", ""]
 
         AltTextService(adapter=self.adapter, client=self.client).run(
             self.remediation, pdf_uri=self.remediation.source_pdf_uri
         )
 
-        self.client.describe.assert_called_once_with(
-            b"a", media_type="image/png", document_title="test", page_number=1
+        self.assertEqual(
+            self.client.describe.call_args_list,
+            [
+                call(image, media_type="image/png", document_title="test", page_number=1)
+                for image in (b"a", b"bullet")
+            ],
         )
-        self.adapter.write_alt_text.assert_called_once()
-        call = self.adapter.write_alt_text.call_args
-        self.assertEqual(os.path.basename(call.args[0]), "test.pdf")
-        self.assertEqual(call.kwargs["alt_by_ref"], {(0, 0): "a red square", (0, 1): ""})
+        write = self.adapter.write_alt_text.call_args
+        self.assertEqual(os.path.basename(write.args[0]), "test.pdf")
+        self.assertEqual(
+            write.kwargs["alt_by_ref"], {(0, 0): "a red square", (0, 1): "", (0, 2): ""}
+        )
+
+    @patch.object(AltTextService, "MAX_DISTINCT_IMAGES", 2)
+    def test_run_stops_asking_at_the_limit_of_distinct_images(self) -> None:
+        self.adapter.collect_figures.return_value = self._figures(b"a", b"b", b"c", b"a")
+        self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
+        self.client.describe.side_effect = ["one", "two"]
+
+        AltTextService(adapter=self.adapter, client=self.client).run(
+            self.remediation, pdf_uri=self.remediation.source_pdf_uri
+        )
+
+        # The third image is left as it was; a repeat of an earlier one still gets its answer.
+        self.assertEqual(
+            self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"],
+            {(0, 0): "one", (0, 1): "two", (0, 3): "one"},
+        )
+        self.assertEqual(self.client.describe.call_count, 2)
+
+    def test_run_does_not_hide_a_figure_on_a_verdict_about_the_whole_page(self) -> None:
+        self.adapter.collect_figures.return_value = [
+            FigureCandidate(
+                ref=(0, 0),
+                page_number=1,
+                image_bytes=b"page",
+                media_type="image/png",
+                is_page_render=True,
+            )
+        ]
+        self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
+        self.client.describe.return_value = ""
+
+        AltTextService(adapter=self.adapter, client=self.client).run(
+            self.remediation, pdf_uri=self.remediation.source_pdf_uri
+        )
+
+        self.assertEqual(self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"], {})
 
     def test_run_records_failed_artifact_and_continues_on_collect_figures_error(self) -> None:
         self.adapter.collect_figures.side_effect = AdapterError("boom")
@@ -488,16 +528,7 @@ class AltTextServiceTests(TestCase):
         self.assertEqual(artifact.error, "boom")
 
     def test_run_skips_and_reports_only_the_figure_with_no_description(self) -> None:
-        self.adapter.collect_figures.return_value = [
-            FigureCandidate(
-                ref=(0, fig_n),
-                page_number=1,
-                image_bytes=b"a",
-                media_type="image/png",
-                decorative=False,
-            )
-            for fig_n in range(2)
-        ]
+        self.adapter.collect_figures.return_value = self._figures(b"a", b"b", b"a")
         self.adapter.write_alt_text.side_effect = fake_adapter_output(filename="test.pdf")
         no_description = NoDescriptionError("no text")
         self.client.describe.side_effect = [no_description, "a red square"]
@@ -508,22 +539,16 @@ class AltTextServiceTests(TestCase):
         )
 
         alt_by_ref = self.adapter.write_alt_text.call_args.kwargs["alt_by_ref"]
+        # The image with no answer isn't asked about, or reported, a second time.
         self.assertEqual(alt_by_ref, {(0, 1): "a red square"})
+        self.assertEqual(self.client.describe.call_count, 2)
         artifact = self.remediation.artifacts.get(step=RemediationArtifact.Step.ALT_TEXT)
         self.assertEqual(artifact.status, RemediationArtifact.StepStatus.COMPLETED)
         error_logging.report_exception.assert_called_once()
         self.assertIs(error_logging.report_exception.call_args.args[0], no_description)
 
     def test_run_records_failed_artifact_and_continues_on_describe_error(self) -> None:
-        self.adapter.collect_figures.return_value = [
-            FigureCandidate(
-                ref=(0, 0),
-                page_number=1,
-                image_bytes=b"a",
-                media_type="image/png",
-                decorative=False,
-            )
-        ]
+        self.adapter.collect_figures.return_value = self._figures(b"a")
         self.client.describe.side_effect = AdapterError("rate limited")
 
         result = AltTextService(adapter=self.adapter, client=self.client).run(

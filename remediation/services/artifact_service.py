@@ -17,9 +17,11 @@ from remediation.adapters.alt_text.pike_pdf import (
     PikePdfAdapter as AltTextPikePdfAdapter,
 )
 from remediation.adapters.base import (
+    DECORATIVE_ALT,
     AltTextAdapter,
     AltTextClient,
     ContentCheckAdapter,
+    FigureCandidate,
     FontRepairAdapter,
     LinkAdapter,
     MetadataAdapter,
@@ -345,7 +347,7 @@ class LinkService(TransformService):
 
 
 class AltTextService(TransformService):
-    """Generates WCAG-standard `/Alt` descriptions for untagged, non-decorative `<Figure>`
+    """Generates WCAG-standard `/Alt` descriptions for untagged, `<Figure>`
     elements via Claude Vision (ADR 0003 stage 6, "Enrich figures"; ADR 0005). Splits PDF-
     side work (`AltTextAdapter`) from the vision-API call (`AltTextClient`) rather than one
     class doing both — this is the only stage that needs both an outside-package and an
@@ -353,6 +355,8 @@ class AltTextService(TransformService):
     """
 
     step = RemediationArtifact.Step.ALT_TEXT
+    # Bounds what one document can cost: each distinct image is a paid call.
+    MAX_DISTINCT_IMAGES = 500
 
     def __init__(
         self,
@@ -369,27 +373,54 @@ class AltTextService(TransformService):
     def transform(self, remediation: Remediation, pdf_path: str, *, output_dir: str) -> str:
         document_title = _derive_title(remediation)
         alt_by_ref: dict[tuple[int, int], str] = {}
+        # One call per distinct image: a document can repeat the same bullet hundreds of
+        # times. None records that there was no answer, so it isn't asked for again.
+        answers: dict[bytes, str | None] = {}
+        over_limit = 0
         for candidate in self.adapter.collect_figures(pdf_path):
-            if candidate.decorative:
-                alt_by_ref[candidate.ref] = ""
-                continue
-            try:
-                alt_by_ref[candidate.ref] = self.client.describe(
-                    candidate.image_bytes,
-                    media_type=candidate.media_type,
-                    document_title=document_title,
-                    page_number=candidate.page_number,
+            if candidate.image_bytes not in answers:
+                if len(answers) >= self.MAX_DISTINCT_IMAGES:
+                    over_limit += 1
+                    continue
+                answers[candidate.image_bytes] = self._describe(
+                    remediation, candidate, document_title
                 )
-            except NoDescriptionError as exc:
-                # One incomplete reply must not throw away the other figures' descriptions.
-                LOGGER.warning(
-                    "remediation %s: no description for a figure on page %s: %s",
-                    remediation.id,
-                    candidate.page_number,
-                    exc,
-                )
-                self.report_exception(exc, remediation)
+            answer = answers[candidate.image_bytes]
+            # "Decorative" about a whole page says nothing about the one figure on it.
+            if answer is not None and not (candidate.is_page_render and answer == DECORATIVE_ALT):
+                alt_by_ref[candidate.ref] = answer
+        if over_limit:
+            LOGGER.warning(
+                "remediation %s: %s figures left without alt text, over the limit of %s images",
+                remediation.id,
+                over_limit,
+                self.MAX_DISTINCT_IMAGES,
+            )
         return self.adapter.write_alt_text(pdf_path, output_dir=output_dir, alt_by_ref=alt_by_ref)
+
+    def _describe(
+        self, remediation: Remediation, candidate: FigureCandidate, document_title: str
+    ) -> str | None:
+        """Takes: the remediation, a figure and the document's title. Returns: the client's
+        answer, or None if it gave no complete one, which is reported.
+        """
+        try:
+            return self.client.describe(
+                candidate.image_bytes,
+                media_type=candidate.media_type,
+                document_title=document_title,
+                page_number=candidate.page_number,
+            )
+        except NoDescriptionError as exc:
+            # One incomplete reply must not throw away the other figures' descriptions.
+            LOGGER.warning(
+                "remediation %s: no description for a figure on page %s: %s",
+                remediation.id,
+                candidate.page_number,
+                exc,
+            )
+            self.report_exception(exc, remediation)
+            return None
 
 
 class ContentCheckService(ArtifactService):
