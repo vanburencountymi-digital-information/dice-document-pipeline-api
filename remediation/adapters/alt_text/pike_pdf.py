@@ -15,7 +15,13 @@ from remediation.adapters.base import (
     FigureCandidate,
     ImageMediaType,
 )
-from remediation.marked_content import marked_content_mcid, struct_kids
+from remediation.marked_content import (
+    MAX_STRUCT_TREE_DEPTH,
+    first_visit,
+    kids_if_list_unwalked,
+    marked_content_mcid,
+    struct_kids,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -89,7 +95,6 @@ class PikePdfAdapter(AltTextAdapter):
     image, the whole page is rendered instead. See ADR 0005.
     """
 
-    MAX_STRUCT_TREE_DEPTH = 30
     # Claude scales larger images down anyway, so converting them any bigger only adds bytes.
     MAX_CONVERTED_SIDE_PX = 1568
     # Images declaring a larger area than this aren't converted (a 600 dpi letter page is
@@ -254,25 +259,32 @@ class PikePdfAdapter(AltTextAdapter):
 
     def _mcid_references(self, tree: pikepdf.Object) -> Counter[tuple[tuple[int, int], int]]:
         """Takes: the struct tree root. Returns: how many times it points at each
-        (page object id, MCID).
+        (page object id, MCID). Nothing if it lists an element or a list of children
+        twice: such a tree can't be trusted with removing content.
         """
         references: Counter[tuple[tuple[int, int], int]] = Counter()
         pending: list[tuple[object, pikepdf.Object | None, int]] = [(tree, None, 0)]
+        seen: set[tuple[int, int]] = set()
         while pending:
             node, page, depth = pending.pop()
             if isinstance(node, int):
                 if page is not None:
                     references[page.objgen, node] += 1
                 continue
-            if not isinstance(node, pikepdf.Dictionary) or depth > self.MAX_STRUCT_TREE_DEPTH:
+            if not isinstance(node, pikepdf.Dictionary) or depth > MAX_STRUCT_TREE_DEPTH:
                 continue
+            if not first_visit(node, seen):
+                return Counter()
             page = node.get("/Pg", page)
             if "/MCID" in node:
                 # With `/Stm` the MCID counts within a form's content, not the page's.
                 if "/Stm" not in node:
                     pending.append((int(node.MCID), page, depth))
                 continue
-            pending.extend((kid, page, depth + 1) for kid in struct_kids(node))
+            kids = kids_if_list_unwalked(node, seen)
+            if kids is None:
+                return Counter()
+            pending.extend((kid, page, depth + 1) for kid in kids)
         return references
 
     def _image_only_sequences(
@@ -396,15 +408,24 @@ class PikePdfAdapter(AltTextAdapter):
                     drawn[current].append(xobjects[name])
         return drawn
 
-    def _mcids(self, element: pikepdf.Object, page: pikepdf.Page, *, depth: int = 0) -> list[int]:
+    def _mcids(
+        self,
+        element: pikepdf.Object,
+        page: pikepdf.Page,
+        *,
+        depth: int = 0,
+        seen: set[tuple[int, int]] | None = None,
+    ) -> list[int]:
         """Finds the marked content that belongs to a struct element or its children.
 
-        Takes: a struct element and its page. Returns: the MCIDs on that page.
+        Takes: a struct element, its page and the object ids already walked (added to).
+        Returns: the MCIDs on that page.
         """
-        if depth > self.MAX_STRUCT_TREE_DEPTH:
+        if depth > MAX_STRUCT_TREE_DEPTH:
             return []
+        seen = set() if seen is None else seen
         mcids: list[int] = []
-        for kid in struct_kids(element):
+        for kid in kids_if_list_unwalked(element, seen) or []:
             if isinstance(kid, int):
                 mcids.append(kid)
             elif isinstance(kid, pikepdf.Dictionary):
@@ -414,8 +435,8 @@ class PikePdfAdapter(AltTextAdapter):
                     continue
                 if "/MCID" in kid:
                     mcids.append(int(kid.MCID))
-                else:
-                    mcids.extend(self._mcids(kid, page, depth=depth + 1))
+                elif first_visit(kid, seen):
+                    mcids.extend(self._mcids(kid, page, depth=depth + 1, seen=seen))
         return mcids
 
     def _extract_candidate_image(
@@ -499,8 +520,17 @@ class PikePdfAdapter(AltTextAdapter):
         *,
         depth: int = 0,
         inherited_page: pikepdf.Object | None = None,
+        seen: set[tuple[int, int]] | None = None,
     ) -> None:
-        if depth > self.MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
+        """Takes: the PDF, a struct element, each page object id's index, the lists to fill,
+        and the depth, inherited page and walked object ids (added to). Returns: nothing;
+        each `<Figure>` under `node` that still needs alt text is added to `out` by page.
+        """
+        if depth > MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
+            return
+
+        seen = set() if seen is None else seen
+        if not first_visit(node, seen):
             return
 
         pg_ref = node.get("/Pg", inherited_page)
@@ -514,8 +544,8 @@ class PikePdfAdapter(AltTextAdapter):
             if needs_alt and page_idx is not None:
                 out[page_idx].append(node)
 
-        for kid in struct_kids(node):
+        for kid in kids_if_list_unwalked(node, seen) or []:
             if isinstance(kid, pikepdf.Dictionary):
                 self._collect_figure_elements(
-                    pdf, kid, page_map, out, depth=depth + 1, inherited_page=pg_ref
+                    pdf, kid, page_map, out, depth=depth + 1, inherited_page=pg_ref, seen=seen
                 )

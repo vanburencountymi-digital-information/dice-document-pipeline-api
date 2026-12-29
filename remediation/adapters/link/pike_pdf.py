@@ -3,8 +3,7 @@ import os
 import pikepdf
 
 from remediation.adapters.base import LinkAdapter
-
-MAX_STRUCT_TREE_DEPTH = 30
+from remediation.marked_content import MAX_STRUCT_TREE_DEPTH, first_visit, kids_if_list_unwalked
 
 
 class PikePdfAdapter(LinkAdapter):
@@ -87,28 +86,32 @@ class PikePdfAdapter(LinkAdapter):
                 already_tagged.add(annot_objid)
 
     def _collect_tagged_annotation_objids(
-        self, pdf: pikepdf.Pdf, node: pikepdf.Object, depth: int = 0
+        self,
+        pdf: pikepdf.Pdf,
+        node: pikepdf.Object,
+        depth: int = 0,
+        seen: set[tuple[int, int]] | None = None,
     ) -> set[int]:
         """Walks the struct tree and collects the object id of every annotation already
-        referenced by an `/OBJR`, so `_tag_link_annotations` doesn't double-tag one.
+        referenced by an `/OBJR`, so `_tag_link_annotations` doesn't double-tag one. `seen`
+        holds the object ids already walked, and is added to.
+
+        Takes: the PDF, a struct element, its depth and `seen`. Returns: the annotations'
+        object ids.
         """
         out: set[int] = set()
         if depth > MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
             return out
 
-        kids = node.get("/K")
-        if kids is None:
-            return out
-        items = list(kids) if isinstance(kids, pikepdf.Array) else [kids]
-
-        for kid in items:
+        seen = set() if seen is None else seen
+        for kid in kids_if_list_unwalked(node, seen) or []:
             if not isinstance(kid, pikepdf.Dictionary):
                 continue
             if str(kid.get("/Type", "")) == "/OBJR":
                 obj_ref = kid.get("/Obj")
                 if isinstance(obj_ref, pikepdf.Dictionary):
                     out.add(obj_ref.objgen[0])
-            else:
-                out.update(self._collect_tagged_annotation_objids(pdf, kid, depth + 1))
+            elif first_visit(kid, seen):
+                out.update(self._collect_tagged_annotation_objids(pdf, kid, depth + 1, seen))
 
         return out

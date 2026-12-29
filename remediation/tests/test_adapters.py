@@ -511,6 +511,47 @@ class LinkAdapterTests(SimpleTestCase):
         with self.assertRaises(AdapterError):
             LinkPikePdfAdapter().repair(bad_path, output_dir=self.output_dir)
 
+    def test_repair_visits_an_element_listed_twice_only_once(self) -> None:
+        input_path = self._write_pdf_with_link()
+        with pikepdf.open(input_path, allow_overwriting_input=True) as pdf:
+            child = pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect))
+            pdf.Root.StructTreeRoot.K = pikepdf.Array([child, child])
+            pdf.save(input_path)
+
+        with patch.object(
+            LinkPikePdfAdapter,
+            "_collect_tagged_annotation_objids",
+            autospec=True,
+            side_effect=LinkPikePdfAdapter._collect_tagged_annotation_objids,
+        ) as walk:
+            LinkPikePdfAdapter().repair(input_path, output_dir=self.output_dir)
+
+        # The root and the one child.
+        self.assertEqual(walk.call_count, 2)
+
+    def test_repair_walks_a_shared_list_of_children_only_once(self) -> None:
+        input_path = self._write_pdf_with_link()
+        with pikepdf.open(input_path, allow_overwriting_input=True) as pdf:
+            shared = pdf.make_indirect(pikepdf.Array([pikepdf.Dictionary(S=pikepdf.Name.Sect)]))
+            pdf.Root.StructTreeRoot.K = pikepdf.Array(
+                [
+                    pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect, K=shared))
+                    for _ in range(2)
+                ]
+            )
+            pdf.save(input_path)
+
+        with patch.object(
+            LinkPikePdfAdapter,
+            "_collect_tagged_annotation_objids",
+            autospec=True,
+            side_effect=LinkPikePdfAdapter._collect_tagged_annotation_objids,
+        ) as walk:
+            LinkPikePdfAdapter().repair(input_path, output_dir=self.output_dir)
+
+        # The root, the two elements and the one child they share.
+        self.assertEqual(walk.call_count, 4)
+
 
 class FontRepairAdapterTests(SimpleTestCase):
     """The ToUnicode-repair tests below use synthetic Type0/Identity-H font dictionaries with
@@ -1759,6 +1800,77 @@ class AltTextAdapterTests(SimpleTestCase):
         candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
 
         self.assertTrue(candidate.is_page_render)
+
+    def test_collect_figures_visits_an_element_listed_twice_only_once(self) -> None:
+        # Listed twice at every level, a damaged tree doubles the walk each time down.
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            parent = pdf.Root.StructTreeRoot.K
+            parent.K.append(parent.K[0])
+            pdf.save(path)
+
+        self.assertEqual(len(AltTextPikePdfAdapter().collect_figures(path)), 1)
+
+    def test_collect_figures_reads_a_child_listed_twice_only_once(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 20),), wrap_kid="child")
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            figure = pdf.Root.StructTreeRoot.K.K[0]
+            child = pdf.make_indirect(figure.K)
+            figure.K = pikepdf.Array([child, child])
+            pdf.save(path)
+
+        candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
+
+        self.assertFalse(candidate.is_page_render)
+
+    def test_collect_figures_walks_a_shared_list_of_children_only_once(self) -> None:
+        # The elements in the list have no id of their own, so the list has to be remembered.
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            figure = pikepdf.Dictionary(S=pikepdf.Name.Figure, Pg=pdf.pages[0].obj, K=0)
+            shared = pdf.make_indirect(pikepdf.Array([figure]))
+            pdf.Root.StructTreeRoot.K = pikepdf.Array(
+                [
+                    pdf.make_indirect(pikepdf.Dictionary(S=pikepdf.Name.Sect, K=shared))
+                    for _ in range(2)
+                ]
+            )
+            pdf.save(path)
+
+        self.assertEqual(len(AltTextPikePdfAdapter().collect_figures(path)), 1)
+
+    def test_collect_figures_reads_a_shared_list_under_one_figure_only_once(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 20),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            figure = pdf.Root.StructTreeRoot.K.K[0]
+            shared = pdf.make_indirect(pikepdf.Array([0]))
+            figure.K = pikepdf.Array(
+                [pikepdf.Dictionary(S=pikepdf.Name.Span, K=shared) for _ in range(2)]
+            )
+            pdf.save(path)
+
+        candidate = AltTextPikePdfAdapter().collect_figures(path)[0]
+
+        self.assertFalse(candidate.is_page_render)
+
+    def test_write_alt_text_removes_nothing_from_a_tree_that_shares_an_element(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            parent = pdf.Root.StructTreeRoot.K
+            figure = parent.K[0]
+            other = pdf.make_indirect(
+                pikepdf.Dictionary(S=pikepdf.Name.Sect, K=pikepdf.Array([figure]))
+            )
+            pdf.Root.StructTreeRoot.K = pikepdf.Array([parent, other])
+            pdf.save(path)
+
+        result = AltTextPikePdfAdapter().write_alt_text(
+            path, output_dir=self.output_dir, alt_by_ref={(0, 0): AltText(is_decorative=True)}
+        )
+
+        with pikepdf.open(result) as pdf:
+            self.assertEqual(len(pdf.Root.StructTreeRoot.K[0].K), 1)
+            self.assertNotIn(b"/Artifact", pdf.pages[0].Contents.read_bytes())
 
     def test_collect_figures_skips_figures_that_already_have_alt(self) -> None:
         path = self._write_tagged_pdf(
