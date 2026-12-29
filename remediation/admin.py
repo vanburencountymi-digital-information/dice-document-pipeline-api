@@ -3,6 +3,8 @@ from typing import Any
 from django import forms
 from django.contrib import admin
 from django.http import HttpRequest
+from django.utils.html import format_html_join
+from django.utils.safestring import SafeString, mark_safe
 from packaging.version import InvalidVersion, Version
 
 from remediation.models import CachedAltText, PipelineConfig, Remediation
@@ -75,7 +77,17 @@ class RemediationAdmin(admin.ModelAdmin):
         "created_at",
         "started_at",
         "completed_at",
+        "review_items",
     ]
+
+    @admin.display(description="To review")
+    def review_items(self, remediation: Remediation) -> str | SafeString:
+        """Takes: a job. Returns: what the content check asks a person to look at."""
+        check = getattr(remediation, "content_check", None)
+        if check is None:
+            return "Not checked"
+        items = ((item,) for item in check.manual_review_items)
+        return format_html_join(mark_safe("<br>"), "{}", items) or "Nothing"
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

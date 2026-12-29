@@ -1872,6 +1872,14 @@ class AltTextAdapterTests(SimpleTestCase):
             self.assertEqual(len(pdf.Root.StructTreeRoot.K[0].K), 1)
             self.assertNotIn(b"/Artifact", pdf.pages[0].Contents.read_bytes())
 
+    def test_collect_figures_leaves_an_image_of_text_that_has_its_text(self) -> None:
+        path = self._write_tagged_pdf(image_sizes=((10, 10),))
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            pdf.Root.StructTreeRoot.K.K[0].ActualText = pikepdf.String("42")
+            pdf.save(path)
+
+        self.assertEqual(AltTextPikePdfAdapter().collect_figures(path), [])
+
     def test_collect_figures_skips_figures_that_already_have_alt(self) -> None:
         path = self._write_tagged_pdf(
             image_sizes=[(200, 200), (200, 200)], alt_indices={0: "already described"}
@@ -1886,7 +1894,7 @@ class AltTextAdapterTests(SimpleTestCase):
 
     def test_collect_figures_treats_opendataloader_placeholder_alt_as_missing(self) -> None:
         # OpenDataLoader stamps "image " + counter on every Figure by default (see the
-        # module docstring's `_PLACEHOLDER_ALT_PATTERN` comment) — this must NOT be
+        # `marked_content._PLACEHOLDER_ALT` comment) — this must NOT be
         # mistaken for a real description, or every real document would get skipped.
         path = self._write_tagged_pdf(
             image_sizes=[(200, 200), (200, 200)],
@@ -2249,6 +2257,58 @@ class ContentCheckPikePdfAdapterTests(SimpleTestCase):
         path = self._write_pdf(link_texts)
 
         self.assertEqual(len(ContentCheckPikePdfAdapter().check(path)), expected_items)
+
+    def _write_figures_pdf(self, figures: list[tuple[int, dict[str, str]]]) -> str:
+        """Takes: each figure's page number and its text entries. Returns: the path of a PDF
+        tagged with those figures.
+        """
+        path = os.path.join(self.input_dir, "figures.pdf")
+        pdf = pikepdf.new()
+        for _ in range(3):
+            pdf.add_blank_page(page_size=(200, 200))
+        elements = []
+        for page_number, entries in figures:
+            element = pikepdf.Dictionary(S=pikepdf.Name.Figure, Pg=pdf.pages[page_number - 1].obj)
+            for key, value in entries.items():
+                element[f"/{key}"] = pikepdf.String(value)
+            elements.append(pdf.make_indirect(element))
+        pdf.Root.StructTreeRoot = pdf.make_indirect(
+            pikepdf.Dictionary(Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array(elements))
+        )
+        pdf.save(path)
+        return path
+
+    def test_check_lists_figures_that_still_have_no_description(self) -> None:
+        path = self._write_figures_pdf(
+            [(3, {}), (1, {"Alt": "image 4"}), (1, {"Alt": "  "}), (2, {"Alt": "City seal"})]
+        )
+
+        self.assertEqual(
+            ContentCheckPikePdfAdapter().check(path),
+            ["Images with no description: add alt text to 3, on page(s) 1, 3"],
+        )
+
+    def test_check_lists_a_figure_whose_page_cannot_be_told(self) -> None:
+        path = self._write_figures_pdf([(1, {})])
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            del pdf.Root.StructTreeRoot.K[0].Pg
+            pdf.save(path)
+
+        self.assertEqual(
+            ContentCheckPikePdfAdapter().check(path),
+            ["Images with no description: add alt text to 1, on page(s) unknown"],
+        )
+
+    def test_check_does_not_accept_blank_actual_text(self) -> None:
+        path = self._write_figures_pdf([(2, {"ActualText": " "})])
+
+        self.assertEqual(len(ContentCheckPikePdfAdapter().check(path)), 1)
+
+    @parameterized.expand([("alt", {"Alt": "City seal"}), ("actual_text", {"ActualText": "42"})])
+    def test_check_accepts_a_figure_described_by(self, _name, entries) -> None:
+        path = self._write_figures_pdf([(1, entries)])
+
+        self.assertEqual(ContentCheckPikePdfAdapter().check(path), [])
 
     def test_check_raises_for_unopenable_pdf(self) -> None:
         bad_path = os.path.join(self.input_dir, "not-a-pdf.pdf")

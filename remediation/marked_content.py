@@ -2,12 +2,22 @@
 report.
 """
 
+import re
+from collections import defaultdict
 from typing import Any
 
 import pikepdf
 
 # Real tag trees are far shallower; this stops a damaged one.
 MAX_STRUCT_TREE_DEPTH = 30
+
+# OpenDataLoader stamps `/Alt = "image " + counter` on every untagged `<Figure>` it
+# produces (AutoTaggingProcessor.java's `setStringEntry`/`IMAGE_REPLACEMENT_TEXT`): a
+# PDF/UA-compliance placeholder, not a real description (its own source comment calls it
+# "a known false alternative for AT users"). A figure with it still needs alt text. Only the
+# engine's exact stamp, which is safe to overwrite: `pdf_quality.PLACEHOLDER_ALT` is broader,
+# for reporting.
+_PLACEHOLDER_ALT = re.compile(r"^image \d+$")
 
 
 def struct_kids(node: pikepdf.Object) -> list[Any]:
@@ -72,3 +82,36 @@ def marked_content_mcid(operands: Any, resources: pikepdf.Object | None) -> int 
     properties = marked_content_properties(operands, resources)
     mcid = None if properties is None else properties.get("/MCID")
     return None if mcid is None else int(mcid)
+
+
+def figures_needing_alt(pdf: pikepdf.Pdf) -> dict[int | None, list[pikepdf.Object]]:
+    """Takes: an open PDF. Returns: by page index, the `<Figure>` elements with no alt text
+    or only the placeholder, in struct-tree order, under None where the page can't be told.
+    One with `/ActualText` is an image of text that already has its text, so it is not one.
+    """
+    found: dict[int | None, list[pikepdf.Object]] = defaultdict(list)
+    if "/StructTreeRoot" not in pdf.Root:
+        return found
+    pages = {page.obj.objgen[0]: index for index, page in enumerate(pdf.pages)}
+    seen: set[tuple[int, int]] = set()
+
+    def visit(node: pikepdf.Object, inherited_page: pikepdf.Object | None, depth: int) -> None:
+        """Takes: a struct element, its parent's `/Pg` and its depth. Returns: nothing; it
+        adds to `found` and `seen`.
+        """
+        if depth > MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
+            return
+        if not first_visit(node, seen):
+            return
+        page = node.get("/Pg", inherited_page)
+        index = pages.get(page.objgen[0]) if isinstance(page, pikepdf.Dictionary) else None
+        if str(node.get("/S", "")) == "/Figure":
+            alt = str(node.get("/Alt", "")).strip()
+            has_text = str(node.get("/ActualText", "")).strip()
+            if not has_text and (not alt or _PLACEHOLDER_ALT.fullmatch(alt)):
+                found[index].append(node)
+        for kid in kids_if_list_unwalked(node, seen) or []:
+            visit(kid, page, depth + 1)
+
+    visit(pdf.Root.StructTreeRoot, None, 0)
+    return found

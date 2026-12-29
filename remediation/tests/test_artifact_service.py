@@ -603,6 +603,18 @@ class ContentCheckServiceTests(TestCase):
         content_check = RemediationContentCheck.objects.get(remediation=self.remediation)
         self.assertEqual(content_check.manual_review_items, ["new"])
 
+    def test_run_on_adapter_error_drops_the_list_an_earlier_delivery_saved(self) -> None:
+        RemediationContentCheckFactory(remediation=self.remediation, manual_review_items=["old"])
+        self.adapter.check.side_effect = AdapterError("boom")
+
+        ContentCheckService(adapter=self.adapter).run(
+            self.remediation, pdf_uri="remediations/test.pdf"
+        )
+
+        self.assertFalse(
+            RemediationContentCheck.objects.filter(remediation=self.remediation).exists()
+        )
+
     def test_run_on_adapter_error_does_not_create_a_content_check_row(self) -> None:
         adapter = create_autospec(ContentCheckPikePdfAdapter, spec_set=True)
         adapter.check.side_effect = AdapterError("boom")

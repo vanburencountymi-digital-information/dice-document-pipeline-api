@@ -1,7 +1,6 @@
 import io
 import logging
 import os
-import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
@@ -17,6 +16,7 @@ from remediation.adapters.base import (
 )
 from remediation.marked_content import (
     MAX_STRUCT_TREE_DEPTH,
+    figures_needing_alt,
     first_visit,
     kids_if_list_unwalked,
     marked_content_mcid,
@@ -24,13 +24,6 @@ from remediation.marked_content import (
 )
 
 LOGGER = logging.getLogger(__name__)
-
-# OpenDataLoader stamps `/Alt = "image " + counter` on every untagged `<Figure>` it
-# produces (AutoTaggingProcessor.java's `setStringEntry`/`IMAGE_REPLACEMENT_TEXT`) — a
-# PDF/UA-compliance placeholder, not a real description (its own source comment calls
-# it "a known false alternative for AT users"). Without this exclusion, every figure
-# reaching this stage would already look "described" and get silently skipped.
-_PLACEHOLDER_ALT_PATTERN = re.compile(r"^image \d+$")
 
 # A figure is only turned into an artifact directly under one of these. Under a link, say,
 # removing it would leave the link with nothing to read.
@@ -112,7 +105,7 @@ class PikePdfAdapter(AltTextAdapter):
         """
         try:
             with pikepdf.open(pdf_path) as pdf:
-                figures_by_page = self._walk_figures(pdf)
+                figures_by_page = self._figures_needing_alt_on_known_pages(pdf)
                 images_by_page = {
                     page_idx: self._image_for_each_figure(pdf.pages[page_idx], page_figs)
                     for page_idx, page_figs in figures_by_page.items()
@@ -163,7 +156,7 @@ class PikePdfAdapter(AltTextAdapter):
 
         try:
             with pikepdf.open(pdf_path) as pdf:
-                figures_by_page = self._walk_figures(pdf)
+                figures_by_page = self._figures_needing_alt_on_known_pages(pdf)
                 references = None
                 for page_idx, page_figs in figures_by_page.items():
                     decorative = []
@@ -184,6 +177,16 @@ class PikePdfAdapter(AltTextAdapter):
             self.raise_adapter_error(f"pikepdf failed to write alt text: {exc}")
 
         return output_path
+
+    def _figures_needing_alt_on_known_pages(
+        self, pdf: pikepdf.Pdf
+    ) -> dict[int, list[pikepdf.Object]]:
+        """Takes: an open PDF. Returns: by page index, the figures needing alt text. One
+        whose page can't be told has no image to send, so it is left out.
+        """
+        return {
+            page: figures for page, figures in figures_needing_alt(pdf).items() if page is not None
+        }
 
     def _mark_as_artifacts(
         self,
@@ -498,54 +501,3 @@ class PikePdfAdapter(AltTextAdapter):
         mat = fitz.Matrix(dpi / 72, dpi / 72)
         pix = page.get_pixmap(matrix=mat, alpha=False)
         return pix.tobytes("png"), "image/png"
-
-    def _walk_figures(self, pdf: pikepdf.Pdf) -> dict[int, list[pikepdf.Object]]:
-        figures_by_page: dict[int, list[pikepdf.Object]] = defaultdict(list)
-        if "/StructTreeRoot" not in pdf.Root:
-            return figures_by_page
-
-        page_map = self._build_page_map(pdf)
-        self._collect_figure_elements(pdf, pdf.Root.StructTreeRoot, page_map, figures_by_page)
-        return figures_by_page
-
-    def _build_page_map(self, pdf: pikepdf.Pdf) -> dict[int, int]:
-        return {page.obj.objgen[0]: i for i, page in enumerate(pdf.pages)}
-
-    def _collect_figure_elements(
-        self,
-        pdf: pikepdf.Pdf,
-        node: pikepdf.Object,
-        page_map: dict[int, int],
-        out: dict[int, list[pikepdf.Object]],
-        *,
-        depth: int = 0,
-        inherited_page: pikepdf.Object | None = None,
-        seen: set[tuple[int, int]] | None = None,
-    ) -> None:
-        """Takes: the PDF, a struct element, each page object id's index, the lists to fill,
-        and the depth, inherited page and walked object ids (added to). Returns: nothing;
-        each `<Figure>` under `node` that still needs alt text is added to `out` by page.
-        """
-        if depth > MAX_STRUCT_TREE_DEPTH or not isinstance(node, pikepdf.Dictionary):
-            return
-
-        seen = set() if seen is None else seen
-        if not first_visit(node, seen):
-            return
-
-        pg_ref = node.get("/Pg", inherited_page)
-        page_idx = None
-        if isinstance(pg_ref, pikepdf.Dictionary):
-            page_idx = page_map.get(pg_ref.objgen[0])
-
-        if str(node.get("/S", "")) == "/Figure":
-            alt_text = str(node.get("/Alt", "")).strip()
-            needs_alt = not alt_text or bool(_PLACEHOLDER_ALT_PATTERN.fullmatch(alt_text))
-            if needs_alt and page_idx is not None:
-                out[page_idx].append(node)
-
-        for kid in kids_if_list_unwalked(node, seen) or []:
-            if isinstance(kid, pikepdf.Dictionary):
-                self._collect_figure_elements(
-                    pdf, kid, page_map, out, depth=depth + 1, inherited_page=pg_ref, seen=seen
-                )

@@ -436,6 +436,8 @@ class ContentCheckService(ArtifactService):
             with self.local_input_copy(pdf_uri) as pdf_path:
                 manual_review_items = self.adapter.check(pdf_path)
         except Exception as exc:
+            # A list an earlier delivery saved is not about this run.
+            RemediationContentCheck.objects.filter(remediation=remediation).delete()
             self.record_failure(remediation, exc)
             return pdf_uri
 
