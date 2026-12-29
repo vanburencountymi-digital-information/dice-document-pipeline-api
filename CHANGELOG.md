@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.22.0 (2026-12-29)
+
+### Features
+
+- Fix missing and wrong alt text, and reuse it for repeated images (DIC-3565)
+  ([#66](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/66),
+  [`6b8b2a4`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/6b8b2a4b172139e9a5937e78198010b4b12b8217))
+
+
 ## v5.21.0 (2026-12-28)
 
 ### Features
