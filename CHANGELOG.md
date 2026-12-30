@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v5.22.1 (2026-12-30)
+
+### Bug Fixes
+
+- Upgrade dependencies with open Dependabot alerts (DIC-3506)
+  ([#67](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/pull/67),
+  [`83ee9fb`](https://github.com/vanburencountymi-digital-information/dice-document-pipeline-api/commit/83ee9fb1372758c0e63db90b03cbea3e460c50ca))
+
+
 ## v5.22.0 (2026-12-29)
 
 ### Features
