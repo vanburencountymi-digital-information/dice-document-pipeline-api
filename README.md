@@ -241,6 +241,16 @@ Use this section before accepting a new version of anything that reads or tags P
 - the page transcriptions score equal or better,
 - you checked any difference you can't explain, such as a list that split into three.
 
+**On a computer with little memory,** run the same checks in small groups with `scripts/check-quality.sh`. It restarts the hybrid container before each group, so stop any local processing first. It never re-records the saved results. `fixtures` fails if any output changed. `slices` fails only if something got worse, so still read `compare.txt`. Build the images first, and have `curl` installed.
+
+```bash
+scripts/check-quality.sh slices my-label     # like make check-pdf-quality
+scripts/check-quality.sh fixtures my-label   # like make check-ocr-regression
+JAR=/path/to.jar scripts/check-quality.sh slices other-label   # try another Accessure jar
+```
+
+Results go to `~/dice-quality-runs/`. A `JAR=` file runs with your `.env` secrets, so only use one you trust.
+
 If a change is real and wanted (for example a bug fix), re-record the saved results from the production setup in the same pull request, and say why in the description. For the fingerprint check that is `make check-ocr-regression ARGS=--record`.
 
 Not covered: alt text quality (alt text is skipped), the wording of headings, and peak memory (use `docker stats`). Check those by hand.
