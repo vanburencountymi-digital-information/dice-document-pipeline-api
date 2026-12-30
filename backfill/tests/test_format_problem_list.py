@@ -1,4 +1,5 @@
 from django.test import SimpleTestCase
+from rest_framework import serializers
 
 from backfill.format_problem_list import MAX_REPORTED_PROBLEMS, cap_problems, describe_problems
 
@@ -18,6 +19,21 @@ class DescribeProblemsTests(SimpleTestCase):
             "Not valid:\n"
             "  versions.pipeline: Required.\n"
             "  remediations[1].status: Must be a finished status.",
+        )
+
+    def test_a_bad_item_in_a_real_serializer_list_is_shown_by_its_position(self) -> None:
+        class Item(serializers.Serializer):
+            status = serializers.IntegerField()
+
+        class Outer(serializers.Serializer):
+            remediations = Item(many=True)
+
+        serializer = Outer(data={"remediations": [{"status": 1}, {"status": "x"}]})
+        serializer.is_valid()
+
+        self.assertEqual(
+            self.describe(serializer.errors),
+            "Not valid:\n  remediations[1].status: A valid integer is required.",
         )
 
     def test_only_the_first_few_are_shown_and_the_rest_counted(self) -> None:

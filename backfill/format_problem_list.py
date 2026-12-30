@@ -35,14 +35,22 @@ def _flatten(errors: Any, where: str) -> list[str]:
         return [
             line
             for key, value in errors.items()
-            for line in _flatten(value, f"{where}.{key}" if where else str(key))
+            for line in _flatten(value, _extend_path(where, key))
         ]
     if isinstance(errors, list):
         lines: list[str] = []
         for index, value in enumerate(errors):
             if isinstance(value, dict | list):
-                lines += _flatten(value, f"{where}[{index}]")
+                lines += _flatten(value, _extend_path(where, index))
             else:
                 lines.append(f"{printable(where)}: {printable(str(value))}")
         return lines
     return [f"{printable(where)}: {printable(str(errors))}"]
+
+
+def _extend_path(where: str, key: str | int) -> str:
+    """Takes: a path and the next key. Returns: the longer path. A whole-number key is a
+    position in a list, which is how DRF reports a bad list item."""
+    if isinstance(key, int):
+        return f"{where}[{key}]"
+    return f"{where}.{key}" if where else key
