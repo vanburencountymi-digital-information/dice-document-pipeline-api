@@ -28,18 +28,18 @@ repos:
     hooks:
       - id: mypy
         additional_dependencies:
-          - Django==6.0.7
+          - Django==6.0.11
           - django-environ==0.14.0
           - django-rest-knox==5.1.0
           - drf-spectacular==0.30.0
           - drf-spectacular-sidecar==2026.10.1
-          - djangorestframework==3.17.1
+          - djangorestframework==3.18.3
           - django-stubs==6.0.7
           - djangorestframework-stubs==3.17.0
           - pikepdf==10.11.0
           - anthropic==0.121.0
           - PyMuPDF==1.28.2
-          - pillow==12.3.0
+          - pillow==13.0.0
           - packaging==26.3
           - sentry-sdk[django]==2.69.2
           - django-storages[s3]==1.14.6
